@@ -1,0 +1,11 @@
+uuid: ebc8696e-f5f1-4ca8-b305-e12c894d0175
+langcode: pt-br
+status: true
+dependencies:
+  config:
+    - node.type.pop
+id: node.pop
+target_entity_type_id: node
+target_bundle: pop
+default_langcode: site_default
+language_alterable: false

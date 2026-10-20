@@ -1,0 +1,7 @@
+name: 'AlepeSiHab Repositório'
+type: module
+description: 'Estilos de cartões e melhorias para o Repositório de ITs.'
+package: Custom
+core_version_requirement: ^10 || ^11
+dependencies:
+  - drupal:views

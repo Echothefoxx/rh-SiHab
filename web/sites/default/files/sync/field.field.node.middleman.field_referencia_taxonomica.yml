@@ -1,0 +1,29 @@
+uuid: b72c691f-d5db-41db-8413-6580d23af0f5
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_referencia_taxonomica
+    - node.type.middleman
+    - taxonomy.vocabulary.programas
+id: node.middleman.field_referencia_taxonomica
+field_name: field_referencia_taxonomica
+entity_type: node
+bundle: middleman
+label: 'Referencia Taxonomica'
+description: ''
+required: false
+translatable: false
+default_value: {  }
+default_value_callback: ''
+settings:
+  handler: 'default:taxonomy_term'
+  handler_settings:
+    target_bundles:
+      programas: programas
+    sort:
+      field: name
+      direction: asc
+    auto_create: false
+    auto_create_bundle: ''
+field_type: entity_reference

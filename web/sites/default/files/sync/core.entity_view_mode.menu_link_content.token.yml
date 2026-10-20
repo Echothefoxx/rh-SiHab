@@ -1,0 +1,11 @@
+uuid: 177d4644-ec8c-4b2e-93da-f364ef55c79d
+langcode: en
+status: true
+dependencies:
+  module:
+    - menu_link_content
+id: menu_link_content.token
+label: Token
+description: null
+targetEntityType: menu_link_content
+cache: true

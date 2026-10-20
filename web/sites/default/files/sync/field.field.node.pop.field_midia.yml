@@ -1,0 +1,27 @@
+uuid: 1ea45569-4094-475e-8e0b-fcb0e5857dbd
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_midia
+    - node.type.pop
+  module:
+    - file
+id: node.pop.field_midia
+field_name: field_midia
+entity_type: node
+bundle: pop
+label: 'Vídeos e imagens'
+description: ''
+required: true
+translatable: false
+default_value: {  }
+default_value_callback: ''
+settings:
+  handler: 'default:file'
+  handler_settings: {  }
+  file_directory: '[date:custom:Y]-[date:custom:m]'
+  file_extensions: 'mp4 mkv png jpeg jpg webp svg'
+  max_filesize: ''
+  description_field: true
+field_type: file

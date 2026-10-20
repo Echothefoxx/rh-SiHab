@@ -1,0 +1,27 @@
+uuid: 8d915eae-0437-4a3a-aa1f-4190c5995fee
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_anexos
+    - node.type.pop
+  module:
+    - file
+id: node.pop.field_anexos
+field_name: field_anexos
+entity_type: node
+bundle: pop
+label: Anexos
+description: 'Insira arquivos relevantes ao documento que <b>não</b> sejam fotos ou vídeos.'
+required: false
+translatable: false
+default_value: {  }
+default_value_callback: ''
+settings:
+  handler: 'default:file'
+  handler_settings: {  }
+  file_directory: '[date:custom:Y]-[date:custom:m]'
+  file_extensions: 'mp4 mkv gif pdf png jpeg webp'
+  max_filesize: ''
+  description_field: true
+field_type: file

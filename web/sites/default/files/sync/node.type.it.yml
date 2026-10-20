@@ -1,0 +1,18 @@
+uuid: 66b4e3d3-2b7b-41d5-ae05-fda83ba313d0
+langcode: en
+status: true
+dependencies:
+  module:
+    - menu_ui
+third_party_settings:
+  menu_ui:
+    available_menus:
+      - main
+    parent: 'main:'
+name: IT
+type: it
+description: 'A instrução do trabalho é um resumo detalhado de determinada operação. É subdivida em texto e POPs.'
+help: 'Insira o título da IT'
+new_revision: true
+preview_mode: 1
+display_submitted: true

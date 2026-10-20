@@ -1,0 +1,16 @@
+global_styles:
+  version: 1.0
+  css:
+    theme:
+      css/global-width.css: {}
+  js:
+    js/back-button.js: {}
+  dependencies:
+    - core/drupal
+
+
+repo_cards:
+  version: 1.0
+  css:
+    theme:
+      css/repo-cards.css: {}

@@ -1,0 +1,23 @@
+uuid: bbe4e573-8688-480d-9eb3-b0daf13462db
+langcode: en
+status: true
+dependencies:
+  config:
+    - node.type.it
+  module:
+    - node
+id: it_nodes
+label: 'IT por Programa'
+type: 'canonical_entities:node'
+pattern: '/[node:field_taxonomia:entity:name]/[node:title]'
+selection_criteria:
+  eaccb038-9960-48c4-979e-2d0f424ec766:
+    id: 'entity_bundle:node'
+    negate: false
+    context_mapping:
+      node: node
+    bundles:
+      it: it
+selection_logic: and
+weight: -5
+relationships: {  }

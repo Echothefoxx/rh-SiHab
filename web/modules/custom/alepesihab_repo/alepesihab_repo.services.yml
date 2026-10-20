@@ -1,0 +1,18 @@
+services:
+  alepesihab_repo.access_check_subscriber:
+    class: Drupal\alepesihab_repo\EventSubscriber\AccessCheckSubscriber
+    arguments:
+      - '@current_user'
+      - '@path.matcher'
+      - '@current_route_match'
+      - '@messenger'
+    tags:
+      - { name: event_subscriber }
+
+  alepesihab_repo.breadcrumb:
+    class: Drupal\alepesihab_repo\Breadcrumb\AlepeBreadcrumbBuilder
+    arguments:
+      - '@entity_type.manager'
+      - '@pathauto.alias_cleaner'
+    tags:
+      - { name: breadcrumb_builder, priority: 1100 }

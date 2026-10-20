@@ -1,0 +1,919 @@
+<?php
+
+/**
+ * @file
+ * Hybrid navigation: editor-curated parents with auto-populated children.
+ *
+ * Menu Autopilot lets an editor mark any menu link as a "dynamic parent" whose
+ * children are generated from published content (a taxonomy term's members, a
+ * content type, or a hand-picked list) and kept in sync automatically. The
+ * generated child links are ordinary menu_link_content entities pointing at
+ * canonical `entity:node/<nid>` URIs, so every menu consumer — GraphQL,
+ * JSON:API, a Twig theme — sees a single, coherent tree with no special work.
+ *
+ * The per-link configuration and the managed-child bookkeeping are stored in an
+ * internal `menu_autopilot` map base field on menu_link_content (see
+ * menu_autopilot.install). A boolean `menu_autopilot_dynamic` marker indexes
+ * parents with a non-none source so discovery does not hydrate every link.
+ * The heavy lifting lives in NavSourceResolver and NavSyncManager.
+ */
+
+use Drupal\Core\Access\AccessResult;
+use Drupal\Core\Access\AccessResultInterface;
+use Drupal\Core\Field\BaseFieldDefinition;
+use Drupal\Core\Entity\EntityFormInterface;
+use Drupal\Core\Entity\EntityInterface;
+use Drupal\Core\Entity\EntityTypeInterface;
+use Drupal\Core\Field\FieldDefinitionInterface;
+use Drupal\Core\Field\FieldItemListInterface;
+use Drupal\Core\Form\FormStateInterface;
+use Drupal\Core\Routing\RouteMatchInterface;
+use Drupal\Core\Session\AccountInterface;
+use Drupal\Core\Url;
+use Drupal\menu_link_content\MenuLinkContentInterface;
+use Drupal\node\NodeInterface;
+use Drupal\system\Entity\Menu;
+
+/**
+ * Implements hook_help().
+ */
+function menu_autopilot_help(string $route_name, RouteMatchInterface $route_match): ?string {
+  if ($route_name === 'help.page.menu_autopilot') {
+    $output = '';
+    $output .= '<h2>' . t('About') . '</h2>';
+    $output .= '<p>' . t('Menu Autopilot brings hybrid navigation to Drupal: editors curate the top level of a menu by hand, while the children of chosen parents are generated from published content and kept in sync automatically. It is to navigation what Pathauto is to URL aliases.') . '</p>';
+    $output .= '<h2>' . t('Choosing which menus are managed') . '</h2>';
+    $output .= '<p>' . t('On the <a href=":settings">Menu Autopilot settings</a> page, enable the menus that may have automatic children (the main menu is enabled by default) and set the default sort and limit for new dynamic parents.', [':settings' => Url::fromRoute('menu_autopilot.settings_form')->toString()]) . '</p>';
+    $output .= '<h2>' . t('Marking a parent dynamic') . '</h2>';
+    $output .= '<p>' . t('Edit any link that is not an automatic child and open the <em>Menu Autopilot</em> section (labelled “Menu Autopilot: children of …” for that item). Pick a source: a taxonomy term (all nodes whose reference field points at it), a content type, or a hand-picked list of nodes. Choose what to do with children that are already there: reuse matching links (optionally removing extras), add only the missing ones, or replace every child. An optional checkbox moves matching unmanaged links from elsewhere in the same menu under this parent. Generated children are then created, reordered, renamed, and removed as content is published, updated, and unpublished.') . '</p>';
+    $output .= '<p>' . t('To keep a drag-and-drop order, set <em>Sort children by</em> to “Keep current order”. To include a subtitle or other field in the label, set <em>Child menu label</em> on that same parent (for example <code>[node:title] [node:field_subtitle]</code>). Those controls live on the parent link, not on the menu overview.') . '</p>';
+    $output .= '<h2>' . t('Clean URLs') . '</h2>';
+    $output .= '<p>' . t('Generated links always store a canonical <code>entity:node/&lt;id&gt;</code> URI, which resolves to the node’s real path alias. They never leak an editorial route such as <code>/node/12/latest</code>.') . '</p>';
+    return $output;
+  }
+  return NULL;
+}
+
+/**
+ * Implements hook_entity_base_field_info().
+ *
+ * Adds the internal Autopilot fields to every menu_link_content entity.
+ *
+ * The `menu_autopilot` map holds the source descriptor on a dynamic parent
+ * and `['managed' => TRUE, 'node' => <nid>]` on a generated child.
+ * `menu_autopilot_dynamic` is a queryable boolean for parents whose source
+ * is not `none`. menu_link_content is a content entity and does not support
+ * third-party settings, so base fields are the correct home; they are
+ * installed by menu_autopilot_install() via the entity definition update
+ * manager.
+ */
+function menu_autopilot_entity_base_field_info(EntityTypeInterface $entity_type): array {
+  if ($entity_type->id() === 'menu_link_content') {
+    return [
+      'menu_autopilot' => _menu_autopilot_base_field(),
+      'menu_autopilot_dynamic' => _menu_autopilot_dynamic_field(),
+    ];
+  }
+  return [];
+}
+
+/**
+ * Implements hook_entity_field_access().
+ *
+ * The two Autopilot fields on menu links are written only by this module: the
+ * menu link form's entity builder, the sync manager and the Drush and MCP
+ * commands that call it. Those set the values in code, which field access does
+ * not govern. Everything that does consult field access is an outside writer
+ * or reader (JSON:API, core REST, a form widget, a formatter), and none of
+ * them has a reason to touch these fields.
+ *
+ * The internal flag on the definitions only keeps the fields out of
+ * normalized output. It does not stop a write: JSON:API and REST both accept
+ * an internal field in a PATCH from any account that may update the link. A
+ * stored map can mark a link as a managed child, or as a dynamic parent whose
+ * next sync deletes its other children, without the checks the form applies.
+ *
+ * Every operation is forbidden, for every account, including user 1.
+ * Forbidden outranks another module's neutral or allowed result. Only a
+ * hook_entity_field_access_alter() implementation that removes this module's
+ * result could reopen the fields.
+ */
+function menu_autopilot_entity_field_access(string $operation, FieldDefinitionInterface $field_definition, AccountInterface $account, ?FieldItemListInterface $items = NULL): AccessResultInterface {
+  if ($field_definition->getTargetEntityTypeId() !== 'menu_link_content') {
+    return AccessResult::neutral();
+  }
+  if (!in_array($field_definition->getName(), ['menu_autopilot', 'menu_autopilot_dynamic'], TRUE)) {
+    return AccessResult::neutral();
+  }
+  return AccessResult::forbidden('The Menu Autopilot fields are module-owned. They are written only by Menu Autopilot and are not readable or writable through field access.');
+}
+
+/**
+ * Builds the shared definition of the `menu_autopilot` base field.
+ *
+ * Used by both hook_entity_base_field_info() and the install hook so the two
+ * can never drift.
+ *
+ * @return \Drupal\Core\Field\BaseFieldDefinition
+ *   The field definition.
+ */
+function _menu_autopilot_base_field() {
+  return BaseFieldDefinition::create('map')
+    ->setLabel(t('Menu Autopilot'))
+    ->setDescription(t('Dynamic-children source descriptor (on parents) and managed-child metadata (on generated links).'))
+    // Internal plumbing: keep it out of JSON:API, REST, and GraphQL output.
+    ->setInternal(TRUE)
+    ->setDisplayConfigurable('form', FALSE)
+    ->setDisplayConfigurable('view', FALSE);
+}
+
+/**
+ * Builds the shared definition of the dynamic-parent marker field.
+ *
+ * Queryable boolean kept in sync with the map by hook_entity_presave().
+ *
+ * @return \Drupal\Core\Field\BaseFieldDefinition
+ *   The field definition.
+ */
+function _menu_autopilot_dynamic_field() {
+  return BaseFieldDefinition::create('boolean')
+    ->setLabel(t('Menu Autopilot dynamic parent'))
+    ->setDescription(t('Queryable flag for parents with a non-none Autopilot source. The map field remains the descriptor.'))
+    ->setDefaultValue(FALSE)
+    ->setInternal(TRUE)
+    ->setDisplayConfigurable('form', FALSE)
+    ->setDisplayConfigurable('view', FALSE);
+}
+
+/**
+ * Implements hook_entity_presave().
+ */
+function menu_autopilot_entity_presave(EntityInterface $entity): void {
+  if (!$entity instanceof MenuLinkContentInterface) {
+    return;
+  }
+  if ($entity->hasField('menu_autopilot_dynamic')) {
+    $data = _menu_autopilot_link_data($entity);
+    $dynamic = empty($data['managed']) && (($data['source']['type'] ?? 'none') !== 'none');
+    $entity->set('menu_autopilot_dynamic', $dynamic);
+  }
+  /** @var \Drupal\menu_autopilot\NavSyncManager $sync */
+  $sync = \Drupal::service('menu_autopilot.sync_manager');
+  $sync->flagManagedIfParentMoving($entity);
+  $sync->clearStaleDisabledBySaveFlag($entity);
+}
+
+/**
+ * Implements hook_entity_insert().
+ */
+function menu_autopilot_entity_insert(EntityInterface $entity): void {
+  _menu_autopilot_react($entity);
+}
+
+/**
+ * Implements hook_entity_update().
+ */
+function menu_autopilot_entity_update(EntityInterface $entity): void {
+  _menu_autopilot_react($entity);
+}
+
+/**
+ * Implements hook_entity_predelete().
+ *
+ * Runs while the parent is still queryable. hook_entity_delete is too late:
+ * children are looked up by the parent's uuid and menu name.
+ */
+function menu_autopilot_entity_predelete(EntityInterface $entity): void {
+  if ($entity instanceof MenuLinkContentInterface) {
+    /** @var \Drupal\menu_autopilot\NavSyncManager $sync */
+    $sync = \Drupal::service('menu_autopilot.sync_manager');
+    $sync->onParentDeleted($entity);
+  }
+}
+
+/**
+ * Implements hook_entity_delete().
+ */
+function menu_autopilot_entity_delete(EntityInterface $entity): void {
+  // A deleted node is already gone from storage, so re-syncing any parent that
+  // owned a link for it drops that link.
+  if ($entity instanceof NodeInterface) {
+    _menu_autopilot_react($entity);
+  }
+}
+
+/**
+ * Routes a saved or deleted entity to the sync manager.
+ *
+ * Node changes reconcile every dynamic parent the node can affect; menu-link
+ * changes reconcile that link's own children when it is a dynamic parent. The
+ * sync manager's re-entrancy guard means the child links it writes here do not
+ * trigger a second, nested reconcile.
+ *
+ * @param \Drupal\Core\Entity\EntityInterface $entity
+ *   The entity that was just saved or deleted.
+ */
+function _menu_autopilot_react(EntityInterface $entity): void {
+  /** @var \Drupal\menu_autopilot\NavSyncManager $sync */
+  $sync = \Drupal::service('menu_autopilot.sync_manager');
+  if ($sync->isSyncing()) {
+    return;
+  }
+  if ($entity instanceof NodeInterface) {
+    // Node forms save the entity before menu_ui's submit handler runs. Queue
+    // until that handler has finished so we do not delete a link it still
+    // holds by entity id.
+    if (_menu_autopilot_should_defer_node_sync()) {
+      $sync->queueNode($entity);
+      return;
+    }
+    $sync->syncNode($entity);
+  }
+  elseif ($entity instanceof MenuLinkContentInterface) {
+    $sync->releaseOwnedChildrenIfSourceCleared($entity);
+    $sync->syncParentIfDynamic($entity);
+  }
+}
+
+/**
+ * TRUE while a node form submit is in progress.
+ */
+function _menu_autopilot_should_defer_node_sync(): bool {
+  return (bool) \Drupal::request()->attributes->get('_menu_autopilot_defer_node_sync');
+}
+
+/**
+ * Implements hook_form_BASE_FORM_ID_alter() for node_form.
+ *
+ * This alter runs before menu_ui (alphabetical). The work that needs
+ * $form['menu'] and a flush submit after menu_ui's handler is done in
+ * #after_build, which runs once the form is fully built.
+ */
+function menu_autopilot_form_node_form_alter(array &$form, FormStateInterface $form_state, string $form_id): void {
+  \Drupal::request()->attributes->set('_menu_autopilot_defer_node_sync', TRUE);
+  $form['#after_build'][] = '_menu_autopilot_node_form_after_build';
+}
+
+/**
+ * After-build: hide menu_ui's widget on automatic children and flush last.
+ *
+ * Menu UI treats the first menu_link_content pointing at the node as that
+ * node's own "Provide a menu link" item. When that link is an automatic
+ * child, writing it on node save creates pending menu-link revisions and
+ * archiving fatals after this module has already deleted the child.
+ */
+function _menu_autopilot_node_form_after_build(array $form, FormStateInterface $form_state): array {
+  foreach (array_keys($form['actions'] ?? []) as $action) {
+    if ($action === 'preview') {
+      continue;
+    }
+    if (($form['actions'][$action]['#type'] ?? '') !== 'submit') {
+      continue;
+    }
+    $submit = $form['actions'][$action]['#submit'] ?? [];
+    if (!in_array('_menu_autopilot_flush_queued_node_sync', $submit, TRUE)) {
+      $submit[] = '_menu_autopilot_flush_queued_node_sync';
+      $form['actions'][$action]['#submit'] = $submit;
+    }
+  }
+
+  $entity_id = $form['menu']['link']['entity_id']['#value'] ?? NULL;
+  if (!$entity_id) {
+    return $form;
+  }
+  $link = \Drupal::entityTypeManager()->getStorage('menu_link_content')->load($entity_id);
+  if (!$link instanceof MenuLinkContentInterface) {
+    return $form;
+  }
+  if (empty(_menu_autopilot_link_data($link)['managed'])) {
+    return $form;
+  }
+
+  // Hide menu_ui's widget so editors do not treat this as the node's own
+  // link. #after_build is too late to stop input processing: an unrendered
+  // checkbox arrives as enabled=0, weight/parent drop to the empty defaults,
+  // and a pending revision then fails MenuSettingsConstraint. Restore the
+  // live link and do not let menu_ui write it.
+  //
+  // Stamp #parents on the notice. This element is injected after processing,
+  // so FormErrorHandler's getError() walk would otherwise warn
+  // "Undefined array key #parents" whenever any other field fails validation.
+  $form['menu']['#access'] = FALSE;
+  $form['menu_autopilot_owned'] = [
+    '#type' => 'item',
+    '#title' => t('Menu link'),
+    '#markup' => t('This page appears in the menu as an automatic child. To change its label or order, edit the parent menu item and open its <em>Menu Autopilot</em> section.'),
+    '#weight' => -2,
+    '#group' => 'advanced',
+    '#parents' => ['menu_autopilot_owned'],
+    '#array_parents' => ['menu_autopilot_owned'],
+  ];
+
+  $values = $form_state->getValue('menu');
+  if (!is_array($values)) {
+    $values = [];
+  }
+  $values['enabled'] = 1;
+  $values['entity_id'] = $entity_id;
+  $values['title'] = $link->getTitle();
+  $values['description'] = (string) $link->getDescription();
+  $values['weight'] = (int) $link->getWeight();
+  $values['menu_name'] = $link->getMenuName();
+  $values['parent'] = $link->getParentId();
+  $values['menu_parent'] = $link->getMenuName() . ':' . $link->getParentId();
+  $form_state->setValue('menu', $values);
+
+  foreach (array_keys($form['actions'] ?? []) as $action) {
+    if (($form['actions'][$action]['#type'] ?? '') !== 'submit') {
+      continue;
+    }
+    $submit = $form['actions'][$action]['#submit'] ?? [];
+    $form['actions'][$action]['#submit'] = array_values(array_filter(
+      $submit,
+      static fn ($handler): bool => !_menu_autopilot_is_menu_ui_node_submit($handler),
+    ));
+  }
+
+  return $form;
+}
+
+/**
+ * Whether a submit handler is menu_ui's node-form writer.
+ */
+function _menu_autopilot_is_menu_ui_node_submit(mixed $handler): bool {
+  return $handler === 'menu_ui_form_node_form_submit'
+    || $handler === 'Drupal\menu_ui\Hook\MenuUiHooks:formNodeFormSubmit';
+}
+
+/**
+ * Submit handler: reconcile nodes queued during this form save.
+ */
+function _menu_autopilot_flush_queued_node_sync(array &$form, FormStateInterface $form_state): void {
+  \Drupal::service('menu_autopilot.sync_manager')->flushQueued();
+}
+
+/**
+ * Implements hook_form_FORM_ID_alter() for menu_edit_form.
+ *
+ * The overview is where editors try to rename and drag automatic children,
+ * so say here how labels and order are actually controlled.
+ */
+function menu_autopilot_form_menu_edit_form_alter(array &$form, FormStateInterface $form_state, string $form_id): void {
+  $form_object = $form_state->getFormObject();
+  $menu = $form_object instanceof EntityFormInterface ? $form_object->getEntity() : NULL;
+  if (!$menu instanceof Menu) {
+    return;
+  }
+  $managed = \Drupal::service('menu_autopilot.sync_manager')->managedMenus();
+  if (!in_array($menu->id(), $managed, TRUE)) {
+    return;
+  }
+  $form['menu_autopilot_overview_help'] = [
+    '#type' => 'item',
+    '#weight' => -20,
+    '#markup' => '<p>' . t('Menu Autopilot keeps automatic children in sync with published content. To keep a drag-and-drop order or set a label pattern, edit the <em>parent</em> link and open its <em>Menu Autopilot</em> section (for example “Menu Autopilot: children of Platforms”). Use <em>Sort children by</em> → “Keep current order”, and <em>Child menu label</em> such as <code>[node:title] [node:field_subtitle]</code>.') . '</p>',
+  ];
+}
+
+/**
+ * Implements hook_form_BASE_FORM_ID_alter() for menu_link_content_form.
+ *
+ * Adds a "Menu Autopilot" section to the menu link form so an editor can
+ * turn any link into a dynamic parent. The values are persisted onto the
+ * link's `menu_autopilot` base field by _menu_autopilot_link_form_builder().
+ */
+function menu_autopilot_form_menu_link_content_form_alter(array &$form, FormStateInterface $form_state, string $form_id): void {
+  $form_object = $form_state->getFormObject();
+  $link = $form_object instanceof EntityFormInterface ? $form_object->getEntity() : NULL;
+  if (!$link instanceof MenuLinkContentInterface) {
+    return;
+  }
+  // Never offer the controls on a link the module generates and owns.
+  $data = _menu_autopilot_link_data($link);
+  if (!empty($data['managed'])) {
+    $form['menu_autopilot_managed'] = [
+      '#type' => 'item',
+      '#title' => t('Menu Autopilot child'),
+      '#markup' => t('This link is kept in sync by Menu Autopilot. To change the label pattern or keep a drag-and-drop order, edit the <em>parent</em> item and open its <em>Menu Autopilot</em> section.'),
+      '#weight' => 5,
+    ];
+    if (!empty($data['disabled_by_save'])) {
+      // No editor disabled this link: one of the sync's own saves did. Say so,
+      // and say what saving this form means, because a sync never enables a
+      // link an editor chose to disable.
+      $form['menu_autopilot_managed']['#markup'] = t('This link is kept in sync by Menu Autopilot. It is disabled because another module disabled it while Menu Autopilot was saving it, not because an editor chose to. The next sync run by an account that may enable menu links enables it. If you save this form with <em>Enabled</em> unchecked, the link stays disabled until an editor enables it.');
+      $form['#entity_builders'][] = '_menu_autopilot_managed_link_form_builder';
+    }
+    return;
+  }
+  $source = is_array($data['source'] ?? NULL) ? $data['source'] : [];
+  $settings = \Drupal::config('menu_autopilot.settings');
+  $managed_menus = \Drupal::service('menu_autopilot.sync_manager')->managedMenus();
+  $settings_url = Url::fromRoute('menu_autopilot.settings_form')->toString();
+
+  // Builds a #states 'visible' condition that shows an element when the source
+  // type is any of the given values, e.g. [ [sel=>term], 'or', [sel=>bundle] ].
+  $type_selector = ':input[name="menu_autopilot[source_type]"]';
+  $visible_if = static function (array $types) use ($type_selector): array {
+    $states = [];
+    foreach ($types as $type) {
+      if ($states) {
+        $states[] = 'or';
+      }
+      $states[] = [$type_selector => ['value' => $type]];
+    }
+    return $states;
+  };
+
+  // Warn when this link's menu is not managed: parent save still syncs; node
+  // changes and the rebuild command do not, until the menu is enabled.
+  $menu_name = $link->getMenuName();
+  if ($menu_name && !in_array($menu_name, $managed_menus, TRUE)) {
+    $description = t('This link’s menu is not a managed menu. Saving this link syncs its children. Node changes and the rebuild command do not, until the menu is enabled on the <a href=":settings">settings page</a>.', [':settings' => $settings_url]);
+  }
+  else {
+    $description = t('Menu Autopilot generates this link’s children from published content and keeps them in sync. Only menus enabled on the <a href=":settings">settings page</a> are synced.', [':settings' => $settings_url]);
+  }
+
+  // Taxonomy is optional (see info.yml). Same pattern as Token: omit the
+  // term source and its widgets when the module is not installed so the
+  // form does not target taxonomy_term or load that storage.
+  $has_taxonomy = \Drupal::moduleHandler()->moduleExists('taxonomy');
+  $source_type = $source['type'] ?? 'none';
+  if ($source_type === 'term' && !$has_taxonomy) {
+    $source_type = 'none';
+  }
+
+  $form['menu_autopilot'] = [
+    '#type' => 'details',
+    '#title' => _menu_autopilot_parent_settings_title($link),
+    '#description' => $description,
+    '#open' => $source_type !== 'none',
+    '#tree' => TRUE,
+    '#weight' => 5,
+  ];
+
+  $source_options = [
+    'none' => t('Nothing (curated by hand)'),
+  ];
+  if ($has_taxonomy) {
+    $source_options['term'] = t('Nodes tagged with a taxonomy term');
+  }
+  $source_options['bundle'] = t('All nodes of a content type');
+  $source_options['manual'] = t('A hand-picked list of nodes');
+
+  $form['menu_autopilot']['source_type'] = [
+    '#type' => 'select',
+    '#title' => t('Children come from'),
+    '#options' => $source_options,
+    '#default_value' => $source_type,
+  ];
+
+  $existing_selector = ':input[name="menu_autopilot[existing_children]"]';
+  $existing_help_id = 'menu-autopilot-existing-children-help';
+  $form['menu_autopilot']['existing_children'] = [
+    '#type' => 'radios',
+    '#title' => t('Existing children'),
+    '#description' => t('Matching links are ones that already point at a source node.'),
+    '#options' => [
+      'adopt' => t('Reuse matching links (keep extras)'),
+      'adopt_prune' => t('Reuse matching links, remove extras'),
+      'add' => t('Add missing children only'),
+      'replace' => t('Replace all children'),
+    ],
+    '#default_value' => _menu_autopilot_existing_children_policy($source['existing_children'] ?? 'adopt'),
+    '#attributes' => ['aria-describedby' => $existing_help_id],
+    '#states' => ['visible' => $visible_if(['term', 'bundle', 'manual'])],
+  ];
+
+  // One explanation under the radios; #states shows the selected option.
+  $form['menu_autopilot']['existing_children_help'] = [
+    '#type' => 'container',
+    '#attributes' => [
+      'id' => $existing_help_id,
+      'class' => ['form-item__description'],
+      'aria-live' => 'polite',
+    ],
+    '#states' => ['visible' => $visible_if(['term', 'bundle', 'manual'])],
+  ];
+  foreach (_menu_autopilot_existing_children_help() as $policy => $text) {
+    $form['menu_autopilot']['existing_children_help'][$policy] = [
+      '#type' => 'container',
+      '#states' => [
+        'visible' => [$existing_selector => ['value' => $policy]],
+      ],
+      'text' => [
+        '#markup' => '<p>' . $text . '</p>',
+      ],
+    ];
+  }
+
+  $form['menu_autopilot']['reparent_matches'] = [
+    '#type' => 'checkbox',
+    '#title' => t('Move matching links from elsewhere in this menu'),
+    '#description' => t('Unmanaged links in this menu that already point at a source node are moved under this parent, then treated according to the option above. Links owned by another automatic parent are left alone.'),
+    '#default_value' => !empty($source['reparent_matches']),
+    '#states' => ['visible' => $visible_if(['term', 'bundle', 'manual'])],
+  ];
+
+  if ($has_taxonomy) {
+    $reference_fields = _menu_autopilot_reference_field_options();
+    $form['menu_autopilot']['reference_field'] = [
+      '#type' => 'select',
+      '#title' => t('Term reference field'),
+      '#description' => $reference_fields
+        ? t('The node field that references the term. Only fields that reference taxonomy terms are listed.')
+        : t('No taxonomy reference fields exist on your content types yet. Add an entity reference field that targets taxonomy terms to use this source.'),
+      '#options' => ['' => t('- Select a field -')] + $reference_fields,
+      '#default_value' => $source['reference_field'] ?? '',
+      '#states' => ['visible' => $visible_if(['term'])],
+    ];
+
+    $form['menu_autopilot']['term'] = [
+      '#type' => 'entity_autocomplete',
+      '#target_type' => 'taxonomy_term',
+      '#title' => t('Taxonomy term'),
+      '#description' => t('Children are the published nodes whose reference field points at this term.'),
+      '#default_value' => !empty($source['term'])
+        ? \Drupal::entityTypeManager()->getStorage('taxonomy_term')->load($source['term'])
+        : NULL,
+      '#states' => ['visible' => $visible_if(['term'])],
+    ];
+  }
+
+  $form['menu_autopilot']['bundle'] = [
+    '#type' => 'select',
+    '#title' => t('Content type'),
+    '#description' => t('Required for a content-type source; an optional extra filter for a term source.'),
+    '#options' => ['' => t('- Any -')] + _menu_autopilot_node_type_options(),
+    '#default_value' => $source['bundle'] ?? '',
+    '#states' => ['visible' => $visible_if(['term', 'bundle'])],
+  ];
+
+  $form['menu_autopilot']['nodes'] = [
+    '#type' => 'entity_autocomplete',
+    '#target_type' => 'node',
+    '#tags' => TRUE,
+    '#title' => t('Nodes'),
+    '#description' => t('The children, in the order entered. Unpublished nodes are skipped.'),
+    '#default_value' => _menu_autopilot_load_nodes($source['nodes'] ?? []),
+    '#states' => ['visible' => $visible_if(['manual'])],
+  ];
+
+  $form['menu_autopilot']['sort'] = [
+    '#type' => 'select',
+    '#title' => t('Sort children by'),
+    '#description' => t('“Keep current order” leaves weights alone so you can drag children on the menu overview. New items are appended at the end. The other options rewrite weights on every sync.'),
+    '#options' => _menu_autopilot_sort_options(),
+    '#default_value' => $source['sort'] ?? $settings->get('default_sort') ?? 'title_asc',
+    '#states' => ['visible' => $visible_if(['term', 'bundle'])],
+  ];
+
+  $form['menu_autopilot']['limit'] = [
+    '#type' => 'number',
+    '#title' => t('Maximum children'),
+    '#description' => t('The most children to generate. Use 0 for no limit.'),
+    '#min' => 0,
+    '#default_value' => $source['limit'] ?? $settings->get('default_limit') ?? 0,
+    '#states' => ['visible' => $visible_if(['term', 'bundle'])],
+  ];
+
+  $form['menu_autopilot']['title_pattern'] = [
+    '#type' => 'textfield',
+    '#title' => t('Child menu label'),
+    '#description' => t('Token pattern for each generated label. Leave blank to use the node title only. To include a subtitle field: <code>[node:title] [node:field_subtitle]</code>.'),
+    '#default_value' => $source['title_pattern'] ?? '',
+    '#states' => ['visible' => $visible_if(['term', 'bundle', 'manual'])],
+  ];
+
+  // A link with no source has no automatic children: saving it that way
+  // released them.
+  $disabled_children = $source_type === 'none' ? [] : _menu_autopilot_disabled_children_summary($link);
+  if ($disabled_children !== []) {
+    $form['menu_autopilot']['disabled_children'] = $disabled_children;
+    $form['menu_autopilot']['#open'] = TRUE;
+  }
+
+  if (\Drupal::moduleHandler()->moduleExists('token')) {
+    $form['menu_autopilot']['token_help'] = [
+      '#theme' => 'token_tree_link',
+      '#token_types' => ['node'],
+      '#states' => ['visible' => $visible_if(['term', 'bundle', 'manual'])],
+    ];
+  }
+
+  $form['#entity_builders'][] = '_menu_autopilot_link_form_builder';
+  $form['#validate'][] = '_menu_autopilot_link_form_validate';
+}
+
+/**
+ * Lists a parent's disabled automatic children on its link form.
+ *
+ * The node is published and its link exists, but no menu shows it. Nothing
+ * else in the UI says why, so the parent's Menu Autopilot section does.
+ *
+ * @param \Drupal\menu_link_content\MenuLinkContentInterface $parent
+ *   The parent link being edited.
+ *
+ * @return array
+ *   A render array, or an empty array when no automatic child is disabled.
+ */
+function _menu_autopilot_disabled_children_summary(MenuLinkContentInterface $parent): array {
+  if ($parent->isNew()) {
+    return [];
+  }
+  /** @var \Drupal\menu_autopilot\NavSyncManager $sync */
+  $sync = \Drupal::service('menu_autopilot.sync_manager');
+  $rows = $sync->disabledManagedChildren($parent);
+  if ($rows === []) {
+    return [];
+  }
+  // Bounded: a parent can have hundreds of children.
+  $limit = 20;
+  $items = [];
+  foreach (array_slice($rows, 0, $limit) as $row) {
+    $items[] = $row['disabled_by_save']
+      ? t('@title — disabled by another module while Menu Autopilot was saving it. The next sync run by an account that may enable menu links enables it.', ['@title' => $row['title']])
+      : t('@title — disabled outside Menu Autopilot. It stays disabled until an editor enables it.', ['@title' => $row['title']]);
+  }
+  if (count($rows) > $limit) {
+    $items[] = t('… and @count more.', ['@count' => count($rows) - $limit]);
+  }
+  return [
+    '#theme' => 'item_list',
+    '#title' => \Drupal::translation()->formatPlural(count($rows), '1 automatic child is disabled and does not show in the menu', '@count automatic children are disabled and do not show in the menu'),
+    '#items' => $items,
+    '#weight' => -10,
+  ];
+}
+
+/**
+ * Entity builder for an automatic child that a sync save left disabled.
+ *
+ * An editor who saves the link form with Enabled unchecked has chosen
+ * disabled, so the `disabled_by_save` flag is dropped and no sync enables the
+ * link again. With Enabled checked the flag stays: if this save is disabled
+ * too, a later sync can still enable the link, which is what the editor
+ * asked for. The flag is dropped on the next save once the link is enabled.
+ *
+ * @param string $entity_type_id
+ *   The entity type id ('menu_link_content').
+ * @param \Drupal\menu_link_content\MenuLinkContentInterface $link
+ *   The menu link being built.
+ * @param array $form
+ *   The complete form array.
+ * @param \Drupal\Core\Form\FormStateInterface $form_state
+ *   The current form state.
+ */
+function _menu_autopilot_managed_link_form_builder(string $entity_type_id, MenuLinkContentInterface $link, array &$form, FormStateInterface $form_state): void {
+  // No value means the editor could not see the checkbox. That is not a
+  // choice.
+  if (!$form_state->hasValue('enabled') || $link->isEnabled()) {
+    return;
+  }
+  /** @var \Drupal\menu_autopilot\NavSyncManager $sync */
+  $sync = \Drupal::service('menu_autopilot.sync_manager');
+  $sync->releaseDisabledBySaveFlag($link);
+}
+
+/**
+ * Validation handler: enforces the fields each source type needs.
+ *
+ * Runs only against the Menu Autopilot values; the standard menu-link
+ * validation is untouched. Errors are attached to the offending element so they
+ * are announced to assistive technology and anchored in the form.
+ */
+function _menu_autopilot_link_form_validate(array &$form, FormStateInterface $form_state): void {
+  $values = $form_state->getValue('menu_autopilot') ?: [];
+  switch ($values['source_type'] ?? 'none') {
+    case 'term':
+      if (!\Drupal::moduleHandler()->moduleExists('taxonomy')) {
+        break;
+      }
+      if (empty($values['reference_field'])) {
+        $form_state->setError($form['menu_autopilot']['reference_field'], t('Select the node field that references the term.'));
+      }
+      if (empty($values['term'])) {
+        $form_state->setError($form['menu_autopilot']['term'], t('Choose the taxonomy term whose content should appear.'));
+      }
+      break;
+
+    case 'bundle':
+      if (empty($values['bundle'])) {
+        $form_state->setError($form['menu_autopilot']['bundle'], t('Choose the content type whose nodes should appear.'));
+      }
+      break;
+
+    case 'manual':
+      if (empty($values['nodes'])) {
+        $form_state->setError($form['menu_autopilot']['nodes'], t('Add at least one node, or choose a different source.'));
+      }
+      break;
+  }
+}
+
+/**
+ * Entity builder: writes the Menu Autopilot values onto the link.
+ *
+ * Runs as the menu link entity is assembled from the submitted form, before it
+ * is saved, so the subsequent entity-save hook sees the new descriptor and
+ * reconciles the children.
+ *
+ * @param string $entity_type_id
+ *   The entity type id ('menu_link_content').
+ * @param \Drupal\menu_link_content\MenuLinkContentInterface $link
+ *   The menu link being built.
+ * @param array $form
+ *   The complete form array.
+ * @param \Drupal\Core\Form\FormStateInterface $form_state
+ *   The current form state.
+ */
+function _menu_autopilot_link_form_builder(string $entity_type_id, MenuLinkContentInterface $link, array &$form, FormStateInterface $form_state): void {
+  $values = $form_state->getValue('menu_autopilot') ?: [];
+  $type = $values['source_type'] ?? 'none';
+  if ($type === 'term' && !\Drupal::moduleHandler()->moduleExists('taxonomy')) {
+    $type = 'none';
+  }
+
+  if ($type === 'none') {
+    // Clear the descriptor. Save releases managed children (clears the owned
+    // flag, keeps the links) so they are not stranded without a parent.
+    $link->set('menu_autopilot', NULL);
+    return;
+  }
+
+  $source = [
+    'type' => $type,
+    'existing_children' => _menu_autopilot_existing_children_policy($values['existing_children'] ?? 'adopt'),
+    'reparent_matches' => !empty($values['reparent_matches']),
+    'title_pattern' => trim((string) ($values['title_pattern'] ?? '')),
+  ];
+  if ($type === 'term' || $type === 'bundle') {
+    $source['sort'] = $values['sort'] ?? 'title_asc';
+    $source['limit'] = (int) ($values['limit'] ?? 0);
+  }
+  if ($type === 'term') {
+    $source['reference_field'] = trim((string) ($values['reference_field'] ?? ''));
+    $source['term'] = (int) ($values['term'] ?? 0);
+    $source['bundle'] = (string) ($values['bundle'] ?? '');
+  }
+  elseif ($type === 'bundle') {
+    $source['bundle'] = (string) ($values['bundle'] ?? '');
+  }
+  elseif ($type === 'manual') {
+    $source['nodes'] = array_values(array_map(
+      static fn (array $item): int => (int) $item['target_id'],
+      $values['nodes'] ?? [],
+    ));
+  }
+
+  $link->set('menu_autopilot', ['source' => $source]);
+}
+
+/**
+ * The Menu Autopilot details title on a parent link form.
+ *
+ * @param \Drupal\menu_link_content\MenuLinkContentInterface $link
+ *   The parent link being edited.
+ *
+ * @return \Drupal\Core\StringTranslation\TranslatableMarkup
+ *   A title that names this module and this parent.
+ */
+function _menu_autopilot_parent_settings_title(MenuLinkContentInterface $link) {
+  $title = trim((string) $link->getTitle());
+  return $title !== ''
+    ? t('Menu Autopilot: children of @parent', ['@parent' => $title])
+    : t('Menu Autopilot: children of this item');
+}
+
+/**
+ * Sort options for the parent-link form and the site-wide defaults.
+ *
+ * @return array
+ *   Translatable labels keyed by sort id.
+ */
+function _menu_autopilot_sort_options(): array {
+  return [
+    'title_asc' => t('Title (A→Z)'),
+    'title_desc' => t('Title (Z→A)'),
+    'created_desc' => t('Newest first'),
+    'created_asc' => t('Oldest first'),
+    'preserve' => t('Keep current order (drag to rearrange)'),
+  ];
+}
+
+/**
+ * Normalize an Existing children policy to a known value.
+ *
+ * @param mixed $value
+ *   Stored or submitted policy.
+ *
+ * @return string
+ *   One of adopt, adopt_prune, add, or replace.
+ */
+function _menu_autopilot_existing_children_policy($value): string {
+  $value = (string) $value;
+  return in_array($value, ['adopt', 'adopt_prune', 'add', 'replace'], TRUE)
+    ? $value
+    : 'adopt';
+}
+
+/**
+ * Per-option explanations for the Existing children radios.
+ *
+ * @return array
+ *   Translatable markup keyed by policy id.
+ */
+function _menu_autopilot_existing_children_help(): array {
+  return [
+    'adopt' => t('Hand-created links that already point at a source node are reused and become automatic. Extra children that are not in the source stay as curated items.'),
+    'adopt_prune' => t('Matching links are reused and become automatic. Extra unmanaged children under this link are removed.'),
+    'add' => t('A managed child is added only when a source node has no child yet. Existing hand-created links are not changed.'),
+    'replace' => t('Every unmanaged child under this link is deleted. The module then builds a new set of automatic children from the source.'),
+  ];
+}
+
+/**
+ * Reads the `menu_autopilot` map value off a menu link.
+ *
+ * @param \Drupal\menu_link_content\MenuLinkContentInterface $link
+ *   The menu link.
+ *
+ * @return array
+ *   The stored map, or an empty array.
+ */
+function _menu_autopilot_link_data(MenuLinkContentInterface $link) {
+  if (!$link->hasField('menu_autopilot') || $link->get('menu_autopilot')->isEmpty()) {
+    return [];
+  }
+  $value = $link->get('menu_autopilot')->first()->getValue();
+  return is_array($value) ? $value : [];
+}
+
+/**
+ * Content-type options (machine name => label) for the source form.
+ *
+ * @return array
+ *   Options keyed by node type machine name.
+ */
+function _menu_autopilot_node_type_options() {
+  $options = [];
+  foreach (\Drupal::entityTypeManager()->getStorage('node_type')->loadMultiple() as $type) {
+    $options[$type->id()] = $type->label();
+  }
+  natcasesort($options);
+  return $options;
+}
+
+/**
+ * Node fields that reference taxonomy terms (machine name => label).
+ *
+ * Powers the "Term reference field" select so editors pick from real fields
+ * instead of typing a machine name. Fields are de-duplicated across bundles by
+ * machine name; the label shows both the human label and the machine name.
+ *
+ * @return array
+ *   Options keyed by field machine name.
+ */
+function _menu_autopilot_reference_field_options() {
+  $options = [];
+  $field_manager = \Drupal::service('entity_field.manager');
+  $bundles = array_keys(\Drupal::service('entity_type.bundle.info')->getBundleInfo('node'));
+  foreach ($bundles as $bundle) {
+    foreach ($field_manager->getFieldDefinitions('node', $bundle) as $name => $definition) {
+      if ($definition->getFieldStorageDefinition()->isBaseField()) {
+        continue;
+      }
+      if ($definition->getType() === 'entity_reference'
+        && $definition->getSetting('target_type') === 'taxonomy_term'
+      ) {
+        $options[$name] = $definition->getLabel() . ' (' . $name . ')';
+      }
+    }
+  }
+  natcasesort($options);
+  return $options;
+}
+
+/**
+ * Loads node entities for an ordered list of ids (for form default values).
+ *
+ * @param array $ids
+ *   Node ids.
+ *
+ * @return \Drupal\node\NodeInterface[]
+ *   The loaded nodes, in the given order, skipping any that no longer exist.
+ */
+function _menu_autopilot_load_nodes(array $ids) {
+  if ($ids === []) {
+    return [];
+  }
+  $storage = \Drupal::entityTypeManager()->getStorage('node');
+  $nodes = [];
+  foreach ($ids as $id) {
+    if ($node = $storage->load($id)) {
+      $nodes[] = $node;
+    }
+  }
+  return $nodes;
+}

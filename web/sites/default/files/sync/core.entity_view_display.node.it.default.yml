@@ -1,0 +1,59 @@
+uuid: 834e39b3-1934-40bb-b41e-70ae030d8eeb
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.field.node.it.field_anexos
+    - field.field.node.it.field_conteudo
+    - field.field.node.it.field_midia
+    - field.field.node.it.field_pop_link
+    - field.field.node.it.field_taxonomia
+    - node.type.it
+  module:
+    - alepesihab_repo
+    - file
+    - text
+    - user
+id: node.it.default
+targetEntityType: node
+bundle: it
+mode: default
+content:
+  field_anexos:
+    type: file_default
+    label: above
+    settings:
+      use_description_as_link_text: true
+    third_party_settings: {  }
+    weight: 4
+    region: content
+  field_conteudo:
+    type: text_default
+    label: above
+    settings: {  }
+    third_party_settings: {  }
+    weight: 1
+    region: content
+  field_midia:
+    type: alepesihab_media
+    label: above
+    settings: {  }
+    third_party_settings: {  }
+    weight: 2
+    region: content
+  field_pop_link:
+    type: entity_reference_label
+    label: above
+    settings:
+      link: true
+    third_party_settings: {  }
+    weight: 3
+    region: content
+  links:
+    settings: {  }
+    third_party_settings: {  }
+    weight: 0
+    region: content
+hidden:
+  field_taxonomia: true
+  langcode: true

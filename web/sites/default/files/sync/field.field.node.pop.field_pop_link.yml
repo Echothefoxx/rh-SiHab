@@ -1,0 +1,28 @@
+uuid: feef969f-1da8-4a59-b60d-23ce3ed484c5
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_pop_link
+    - node.type.pop
+id: node.pop.field_pop_link
+field_name: field_pop_link
+entity_type: node
+bundle: pop
+label: 'Link dos POPs'
+description: 'Insira aqui os POPs relevantes ao documento.'
+required: false
+translatable: false
+default_value: {  }
+default_value_callback: ''
+settings:
+  handler: 'default:node'
+  handler_settings:
+    target_bundles:
+      pop: pop
+    sort:
+      field: nid
+      direction: ASC
+    auto_create: true
+    auto_create_bundle: ''
+field_type: entity_reference

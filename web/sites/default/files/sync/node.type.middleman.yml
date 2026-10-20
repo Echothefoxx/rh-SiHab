@@ -1,0 +1,18 @@
+uuid: 128ee748-69b4-4018-a9ff-32bdc4ae0c64
+langcode: en
+status: true
+dependencies:
+  module:
+    - menu_ui
+third_party_settings:
+  menu_ui:
+    available_menus:
+      - main
+    parent: 'main:'
+name: 'Página de Links'
+type: middleman
+description: null
+help: 'Escreva os títulos e depois coloque os links em blocos na página.'
+new_revision: true
+preview_mode: 1
+display_submitted: false

@@ -1,0 +1,20 @@
+uuid: 2429780f-043c-4954-9b79-934ece84f784
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.user.field_nome_completo
+  module:
+    - user
+id: user.user.field_nome_completo
+field_name: field_nome_completo
+entity_type: user
+bundle: user
+label: 'Nome completo'
+description: ''
+required: true
+translatable: false
+default_value: {  }
+default_value_callback: ''
+settings: {  }
+field_type: string

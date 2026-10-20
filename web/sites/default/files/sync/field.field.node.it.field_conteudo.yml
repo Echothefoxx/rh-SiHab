@@ -1,0 +1,26 @@
+uuid: 64f89f1b-00d6-42db-9de1-58599af2a6c9
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_conteudo
+    - filter.format.full_html
+    - node.type.it
+  module:
+    - text
+id: node.it.field_conteudo
+field_name: field_conteudo
+entity_type: node
+bundle: it
+label: Conteúdo
+description: 'É o conteúdo do texto, possui um campo de sumarização e de texto real. Pode ser formatado via markup.'
+required: true
+translatable: false
+default_value: {  }
+default_value_callback: ''
+settings:
+  display_summary: true
+  required_summary: false
+  allowed_formats:
+    - full_html
+field_type: text_with_summary

@@ -1,0 +1,17 @@
+_core:
+  default_config_hash: JkatGyQH5-1sqy2NXLUZ3rqGFhCAqO9pqLflNusnKZo
+favicon:
+  mimetype: image/png
+  path: 'public://logo brasão pernambuco alepe@300x_0.png'
+  use_default: false
+features:
+  comment_user_picture: true
+  comment_user_verification: true
+  favicon: true
+  node_user_picture: false
+logo:
+  path: 'public://logo brasão pernambuco alepe@300x.png'
+  use_default: false
+mobile_menu_all_widths: 0
+site_branding_bg_color: default
+base_primary_color: '#1b9ae4'

@@ -1,0 +1,8 @@
+uuid: 4a3db925-a656-400b-900e-5f51c22bcc91
+langcode: en
+status: true
+dependencies: {  }
+id: link_block
+label: 'Link block'
+revision: false
+description: null

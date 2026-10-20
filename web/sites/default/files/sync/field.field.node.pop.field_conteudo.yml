@@ -1,0 +1,28 @@
+uuid: 486439cd-47b1-4afb-9531-75f1aee4e188
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_conteudo
+    - filter.format.basic_html
+    - filter.format.full_html
+    - node.type.pop
+  module:
+    - text
+id: node.pop.field_conteudo
+field_name: field_conteudo
+entity_type: node
+bundle: pop
+label: Conteúdo
+description: 'É o conteúdo do texto, possui um campo de sumarização e de texto real. Pode ser formatado via markup com Full HTML.'
+required: true
+translatable: false
+default_value: {  }
+default_value_callback: ''
+settings:
+  display_summary: true
+  required_summary: false
+  allowed_formats:
+    - basic_html
+    - full_html
+field_type: text_with_summary

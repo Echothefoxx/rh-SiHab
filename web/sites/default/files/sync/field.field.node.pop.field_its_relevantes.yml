@@ -1,0 +1,29 @@
+uuid: bfcdbfc7-e405-43c3-a349-5507020102d2
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_its_relevantes
+    - node.type.it
+    - node.type.pop
+id: node.pop.field_its_relevantes
+field_name: field_its_relevantes
+entity_type: node
+bundle: pop
+label: 'ITs relevantes'
+description: ''
+required: false
+translatable: false
+default_value: {  }
+default_value_callback: ''
+settings:
+  handler: 'default:node'
+  handler_settings:
+    target_bundles:
+      it: it
+    sort:
+      field: _none
+      direction: ASC
+    auto_create: false
+    auto_create_bundle: ''
+field_type: entity_reference

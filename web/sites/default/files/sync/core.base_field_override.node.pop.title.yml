@@ -1,0 +1,18 @@
+uuid: 9d75f1e6-faea-4e25-8d64-59d5c1bc4f35
+langcode: en
+status: true
+dependencies:
+  config:
+    - node.type.pop
+id: node.pop.title
+field_name: title
+entity_type: node
+bundle: pop
+label: Título
+description: ''
+required: true
+translatable: true
+default_value: {  }
+default_value_callback: ''
+settings: {  }
+field_type: string

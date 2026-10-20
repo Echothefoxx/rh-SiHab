@@ -1,0 +1,19 @@
+uuid: 85a62367-5ce8-425c-ab92-efe83d37baff
+langcode: en
+status: true
+dependencies:
+  module:
+    - node
+id: node.field_pop_link
+field_name: field_pop_link
+entity_type: node
+type: entity_reference
+settings:
+  target_type: node
+module: core
+locked: false
+cardinality: -1
+translatable: true
+indexes: {  }
+persist_with_no_fields: false
+custom_storage: false

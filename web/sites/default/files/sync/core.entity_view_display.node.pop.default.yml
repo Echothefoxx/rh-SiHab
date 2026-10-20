@@ -1,0 +1,80 @@
+uuid: 4820130e-7f9b-46bf-a69b-dc9e235d5536
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.field.node.pop.field_anexos
+    - field.field.node.pop.field_conteudo
+    - field.field.node.pop.field_its_relevantes
+    - field.field.node.pop.field_links_externos
+    - field.field.node.pop.field_midia
+    - field.field.node.pop.field_pop_link
+    - node.type.pop
+  module:
+    - alepesihab_repo
+    - file
+    - link
+    - text
+    - user
+id: node.pop.default
+targetEntityType: node
+bundle: pop
+mode: default
+content:
+  field_anexos:
+    type: file_default
+    label: above
+    settings:
+      use_description_as_link_text: true
+    third_party_settings: {  }
+    weight: 1
+    region: content
+  field_conteudo:
+    type: text_default
+    label: above
+    settings: {  }
+    third_party_settings: {  }
+    weight: 2
+    region: content
+  field_its_relevantes:
+    type: entity_reference_label
+    label: above
+    settings:
+      link: true
+    third_party_settings: {  }
+    weight: 4
+    region: content
+  field_links_externos:
+    type: link
+    label: above
+    settings:
+      trim_length: 80
+      url_only: false
+      url_plain: false
+      rel: ''
+      target: ''
+    third_party_settings: {  }
+    weight: 3
+    region: content
+  field_midia:
+    type: alepesihab_media
+    label: above
+    settings: {  }
+    third_party_settings: {  }
+    weight: 0
+    region: content
+  field_pop_link:
+    type: entity_reference_label
+    label: above
+    settings:
+      link: true
+    third_party_settings: {  }
+    weight: 5
+    region: content
+  links:
+    settings: {  }
+    third_party_settings: {  }
+    weight: 6
+    region: content
+hidden:
+  langcode: true

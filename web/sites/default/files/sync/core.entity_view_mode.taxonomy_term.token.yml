@@ -1,0 +1,11 @@
+uuid: 24968835-6c4e-4dba-989c-2e398f0d6f25
+langcode: en
+status: true
+dependencies:
+  module:
+    - taxonomy
+id: taxonomy_term.token
+label: Token
+description: null
+targetEntityType: taxonomy_term
+cache: true

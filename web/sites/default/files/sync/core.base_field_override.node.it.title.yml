@@ -1,0 +1,18 @@
+uuid: f5d3fb62-f410-494a-a410-bb1854593eb8
+langcode: en
+status: true
+dependencies:
+  config:
+    - node.type.it
+id: node.it.title
+field_name: title
+entity_type: node
+bundle: it
+label: Título
+description: ''
+required: true
+translatable: true
+default_value: {  }
+default_value_callback: ''
+settings: {  }
+field_type: string

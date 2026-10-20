@@ -1,0 +1,32 @@
+{
+    "name": "drupal/menu_autopilot",
+    "description": "Automatic, content-driven navigation for Drupal — curate your top-level menu and let each item's children build and maintain themselves from published content. Headless-ready (clean canonical URLs, multilingual) and works with traditional themes.",
+    "type": "drupal-module",
+    "license": "GPL-2.0-or-later",
+    "homepage": "https://www.drupal.org/project/menu_autopilot",
+    "authors": [
+        {
+            "name": "Jeremy Michael Cerda",
+            "email": "jmcerda@wilkesliberty.com",
+            "homepage": "https://www.drupal.org/u/jmcerda",
+            "role": "Maintainer"
+        },
+        {
+            "name": "Wilkes & Liberty, LLC",
+            "homepage": "https://wilkesliberty.com"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/Wilkes-Liberty/menu_autopilot/issues",
+        "source": "https://github.com/Wilkes-Liberty/menu_autopilot"
+    },
+    "require": {
+        "php": ">=8.1",
+        "drupal/core": "^10.6 || ^11.3"
+    },
+    "suggest": {
+        "drupal/token": "Adds the token browser UI and extra tokens for the child link title pattern.",
+        "drupal/mcp_sentinel": "Required only by the Menu Autopilot MCP submodule (menu_autopilot_mcp): ^2.22.",
+        "drupal/tool": "Required only by the Menu Autopilot MCP submodule (menu_autopilot_mcp): ^1.0.0-beta8."
+    }
+}

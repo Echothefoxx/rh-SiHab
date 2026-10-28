@@ -1,9 +1,10 @@
-uuid: 64f89f1b-00d6-42db-9de1-58599af2a6c9
+uuid: 486439cd-47b1-4afb-9531-75f1aee4e188
 langcode: en
 status: true
 dependencies:
   config:
     - field.storage.node.field_conteudo
+    - filter.format.basic_html
     - filter.format.full_html
     - node.type.it
   module:
@@ -13,14 +14,131 @@ field_name: field_conteudo
 entity_type: node
 bundle: it
 label: Conteúdo
-description: 'É o conteúdo do texto, possui um campo de sumarização e de texto real. Pode ser formatado via markup.'
+description: 'É o conteúdo do texto, possui um campo de sumarização e de texto real. Pode ser formatado via markup com Full HTML.'
 required: true
 translatable: false
-default_value: {  }
+default_value:
+  -
+    value: |-
+      <div class="pop-template it-template">
+        <table class="pop-header-table" style="width: 100%; border-collapse: collapse; border: 1.5px solid #000000; background-color: #ffffff; margin-bottom: 8px;">
+          <tbody>
+            <tr>
+              <td class="pop-header-logo-cell" contenteditable="false" rowspan="3" style="width: 25%; text-align: center; vertical-align: middle; padding: 10px; border: 1.5px solid #000000; background-color: #ffffff; user-select: none;">
+                <img src="/modules/custom/alepesihab_repo/images/alepe-logo.png" alt="ALEPE - Assembleia Legislativa do Estado de Pernambuco" class="pop-header-logo" style="max-height: 95px; width: auto; max-width: 100%; display: block; margin: 0 auto;" />
+              </td>
+              <td class="pop-header-title-cell" contenteditable="false" colspan="4" style="background-color: #f9cb9c; text-align: center; font-size: 1.05rem; font-weight: 700; padding: 10px 12px; border: 1.5px solid #000000; color: #000000; text-transform: uppercase; user-select: none;">
+                INSTRUÇÃO DE TRABALHO - IT
+              </td>
+            </tr>
+            <tr>
+              <td class="pop-header-subject-cell" colspan="4" style="padding: 8px 12px; border: 1.5px solid #000000; background-color: #ffffff; font-size: 0.95rem;">
+                <strong class="pop-field-label" contenteditable="false" style="font-weight: 700; text-transform: uppercase; user-select: none;">TÍTULO:</strong>&nbsp;
+              </td>
+            </tr>
+            <tr>
+              <td class="pop-header-meta-cell" style="padding: 8px 10px; border: 1.5px solid #000000; background-color: #ffffff; font-size: 0.85rem; width: 20%;">
+                <strong class="pop-field-label" contenteditable="false" style="font-weight: 700; text-transform: uppercase; user-select: none;">CÓDIGO:</strong>&nbsp;
+              </td>
+              <td class="pop-header-meta-cell" style="padding: 8px 10px; border: 1.5px solid #000000; background-color: #ffffff; font-size: 0.85rem; width: 15%;">
+                <strong class="pop-field-label" contenteditable="false" style="font-weight: 700; text-transform: uppercase; user-select: none;">VERSÃO:</strong>&nbsp;1.0
+              </td>
+              <td class="pop-header-meta-cell" style="padding: 8px 10px; border: 1.5px solid #000000; background-color: #ffffff; font-size: 0.85rem; width: 25%;">
+                <strong class="pop-field-label" contenteditable="false" style="font-weight: 700; text-transform: uppercase; user-select: none;">DATA DE EMISSÃO:</strong>&nbsp;
+              </td>
+              <td class="pop-header-meta-cell" style="padding: 8px 10px; border: 1.5px solid #000000; background-color: #ffffff; font-size: 0.85rem; width: 40%;">
+                <strong class="pop-field-label" contenteditable="false" style="font-weight: 700; text-transform: uppercase; user-select: none;">CÓD. POP REL.:</strong>&nbsp;
+              </td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="pop-box" style="border: 1.5px solid #000000; background-color: #ffffff; margin-top: 10px;">
+          <div class="pop-box-header" contenteditable="false" style="background-color: #f9cb9c; border-bottom: 1.5px solid #000000; padding: 7px 12px; font-weight: 700; font-size: 1rem; color: #000000; user-select: none;">
+            1. Requisitos e Recursos
+          </div>
+          <div class="pop-box-content" style="padding: 12px 16px; font-size: 0.95rem; line-height: 1.6; color: #1e293b;">
+            <p></p>
+          </div>
+        </div>
+
+        <div class="pop-box" style="border: 1.5px solid #000000; background-color: #ffffff; margin-top: 10px;">
+          <div class="pop-box-header" contenteditable="false" style="background-color: #f9cb9c; border-bottom: 1.5px solid #000000; padding: 7px 12px; font-weight: 700; font-size: 1rem; color: #000000; user-select: none;">
+            2. Detalhamento da Execução
+          </div>
+          <div class="pop-box-content" style="padding: 12px 16px; font-size: 0.95rem; line-height: 1.6; color: #1e293b;">
+            <p></p>
+          </div>
+        </div>
+
+        <div class="pop-box" style="border: 1.5px solid #000000; background-color: #ffffff; margin-top: 10px;">
+          <div class="pop-box-header" contenteditable="false" style="background-color: #f9cb9c; border-bottom: 1.5px solid #000000; padding: 7px 12px; font-weight: 700; font-size: 1rem; color: #000000; user-select: none;">
+            3. Contingências
+          </div>
+          <div class="pop-box-content" style="padding: 12px 16px; font-size: 0.95rem; line-height: 1.6; color: #1e293b;">
+            <p></p>
+          </div>
+        </div>
+
+        <div class="pop-box" style="border: 1.5px solid #000000; background-color: #ffffff; margin-top: 10px;">
+          <div class="pop-box-header" contenteditable="false" style="background-color: #f9cb9c; border-bottom: 1.5px solid #000000; padding: 7px 12px; font-weight: 700; font-size: 1rem; color: #000000; user-select: none;">
+            4. Critérios de Aceitação
+          </div>
+          <div class="pop-box-content" style="padding: 12px 16px; font-size: 0.95rem; line-height: 1.6; color: #1e293b;">
+            <p></p>
+          </div>
+        </div>
+
+        <div class="pop-box" style="border: 1.5px solid #000000; background-color: #ffffff; margin-top: 10px;">
+          <div class="pop-box-header" contenteditable="false" style="background-color: #f9cb9c; border-bottom: 1.5px solid #000000; padding: 7px 12px; font-weight: 700; font-size: 1rem; color: #000000; user-select: none;">
+            5. Anexos/Apêndices
+          </div>
+          <div class="pop-box-content" style="padding: 12px 16px; font-size: 0.95rem; line-height: 1.6; color: #1e293b;">
+            <p></p>
+          </div>
+        </div>
+
+        <div class="pop-box" style="border: 1.5px solid #000000; background-color: #ffffff; margin-top: 10px;">
+          <div class="pop-box-header" contenteditable="false" style="background-color: #f9cb9c; border-bottom: 1.5px solid #000000; padding: 7px 12px; font-weight: 700; font-size: 1rem; color: #000000; user-select: none;">
+            6. Histórico de Versões
+          </div>
+          <div class="pop-box-content pop-table-wrapper" style="padding: 0; overflow-x: auto;">
+            <table class="pop-version-table" style="width: 100%; border-collapse: collapse; border: none; font-size: 0.9rem;">
+              <thead>
+                <tr>
+                  <th contenteditable="false" style="background-color: #f9cb9c; color: #000000; font-weight: 700; padding: 8px 12px; border: 1.5px solid #000000; text-align: center; width: 20%; user-select: none;">VERSÃO</th>
+                  <th contenteditable="false" style="background-color: #f9cb9c; color: #000000; font-weight: 700; padding: 8px 12px; border: 1.5px solid #000000; text-align: center; width: 25%; user-select: none;">DATA VIGÊNCIA</th>
+                  <th contenteditable="false" style="background-color: #f9cb9c; color: #000000; font-weight: 700; padding: 8px 12px; border: 1.5px solid #000000; text-align: center; user-select: none;">ALTERAÇÃO</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td style="padding: 10px 12px; border: 1.5px solid #000000; text-align: center; font-weight: 600;">1.0</td>
+                  <td style="padding: 10px 12px; border: 1.5px solid #000000; text-align: center; font-weight: 600;">&nbsp;</td>
+                  <td style="padding: 10px 12px; border: 1.5px solid #000000;">&nbsp;</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="pop-box" style="border: 1.5px solid #000000; background-color: #ffffff; margin-top: 10px;">
+          <div class="pop-box-header" contenteditable="false" style="background-color: #f9cb9c; border-bottom: 1.5px solid #000000; padding: 7px 12px; font-weight: 700; font-size: 1rem; color: #000000; user-select: none;">
+            7. Observações
+          </div>
+          <div class="pop-box-content" style="padding: 12px 16px; font-size: 0.95rem; line-height: 1.6; color: #1e293b;">
+            <p></p>
+          </div>
+        </div>
+
+        </div>
+    summary: ''
+    format: full_html
 default_value_callback: ''
 settings:
   display_summary: true
   required_summary: false
   allowed_formats:
+    - basic_html
     - full_html
 field_type: text_with_summary

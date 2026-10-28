@@ -6,8 +6,8 @@ namespace Drupal\menu_autopilot_mcp\Plugin\tool\Tool;
 
 use Drupal\Component\Uuid\Uuid;
 use Drupal\Core\Entity\EntityRepositoryInterface;
-use Drupal\Core\Extension\ModuleHandlerInterface;
 use Drupal\Core\StringTranslation\TranslatableMarkup;
+use Drupal\menu_autopilot\NavStatusReporter;
 use Drupal\menu_link_content\MenuLinkContentInterface;
 use Drupal\tool\Attribute\Tool;
 use Drupal\tool\Tool\ToolOperation;
@@ -43,9 +43,13 @@ final class LinkInfoTool extends MenuAutopilotToolBase {
   protected EntityRepositoryInterface $entityRepository;
 
   /**
-   * Module handler.
+   * Status reporter.
+   *
+   * Reads go through this service: getData(), isManaged(), getSource(),
+   * and isUnavailableTermSource(). The tool does not inject ModuleHandler
+   * to redo those checks.
    */
-  protected ModuleHandlerInterface $moduleHandler;
+  protected NavStatusReporter $statusReporter;
 
   /**
    * {@inheritdoc}
@@ -53,7 +57,7 @@ final class LinkInfoTool extends MenuAutopilotToolBase {
   public static function create(ContainerInterface $container, array $configuration, $plugin_id, $plugin_definition) {
     $instance = parent::create($container, $configuration, $plugin_id, $plugin_definition);
     $instance->entityRepository = $container->get('entity.repository');
-    $instance->moduleHandler = $container->get('module_handler');
+    $instance->statusReporter = $container->get('menu_autopilot.status_reporter');
     return $instance;
   }
 
@@ -84,20 +88,21 @@ final class LinkInfoTool extends MenuAutopilotToolBase {
       return $info;
     }
 
-    $data = _menu_autopilot_link_data($link);
+    // Same map the reporter already exposes; do not call the .module helper.
+    $data = $this->statusReporter->getData($link);
     $menu = (string) $link->getMenuName();
     $info['found'] = TRUE;
     $info['menu'] = $menu;
-    $info['menu_is_managed'] = in_array($menu, $this->syncManager->managedMenus(), TRUE);
+    $info['menu_is_managed'] = in_array($menu, $this->statusReporter->managedMenus(), TRUE);
     $info['enabled'] = $link->isEnabled();
 
     $parent_source = $this->sourceOf($this->parentOf($link));
     $info['under_dynamic_parent'] = $parent_source !== [];
     if ($parent_source !== []) {
-      $info['parent_existing_children'] = $this->syncManager->existingChildrenPolicy($parent_source);
+      $info['parent_existing_children'] = $this->statusReporter->existingChildrenPolicy($parent_source);
     }
 
-    if (!empty($data['managed'])) {
+    if ($this->statusReporter->isManaged($link)) {
       $info['role'] = 'managed_child';
       $info['node'] = (int) ($data['node'] ?? 0);
       $info['disabled_by_save'] = !empty($data['disabled_by_save']);
@@ -109,7 +114,7 @@ final class LinkInfoTool extends MenuAutopilotToolBase {
     if ($source !== []) {
       $info['role'] = 'dynamic_parent';
       $info['source_type'] = (string) $source['type'];
-      $info['existing_children'] = $this->syncManager->existingChildrenPolicy($source);
+      $info['existing_children'] = $this->statusReporter->existingChildrenPolicy($source);
       $info['effect_of_client_edit'] = $this->dynamicParentEffect($source, $info['existing_children'], $info['menu_is_managed']);
       return $info;
     }
@@ -146,9 +151,10 @@ final class LinkInfoTool extends MenuAutopilotToolBase {
     if ($link === NULL) {
       return [];
     }
-    $data = _menu_autopilot_link_data($link);
-    $source = $this->syncManager->getSource($link);
-    if (!empty($data['managed']) || ($source['type'] ?? 'none') === 'none') {
+    // getSource() is not a dynamic-parent test: type "none" is still a
+    // non-empty array and would mark under_dynamic_parent true.
+    $source = $this->statusReporter->getSource($link);
+    if ($this->statusReporter->isManaged($link) || ($source['type'] ?? 'none') === 'none') {
       return [];
     }
     return $source;
@@ -158,7 +164,7 @@ final class LinkInfoTool extends MenuAutopilotToolBase {
    * What an edit to an automatic child does.
    */
   private function managedChildEffect(array $parent_source): string {
-    $keeps_weight = $this->syncManager->preservesEditorOrder($parent_source);
+    $keeps_weight = $this->statusReporter->preservesEditorOrder($parent_source);
     $overwritten = $keeps_weight
       ? 'Title and URI are overwritten on the next sync of its parent. Weight is kept, because the parent keeps the current order.'
       : 'Title, weight and URI are overwritten on the next sync of its parent.';
@@ -169,7 +175,8 @@ final class LinkInfoTool extends MenuAutopilotToolBase {
    * What an edit to a dynamic parent does.
    */
   private function dynamicParentEffect(array $source, string $policy, bool $menu_is_managed): string {
-    if ($source['type'] === 'term' && !$this->moduleHandler->moduleExists('taxonomy')) {
+    // Leftover term sources do not sync; the reporter owns that check.
+    if ($this->statusReporter->isUnavailableTermSource($source)) {
       return 'This parent has a taxonomy term source and Taxonomy is not installed, so no sync runs and its children are left alone.';
     }
     $effect = 'Saving this link runs a full sync of its children. Automatic children are created, retitled, re-weighted and deleted to match the source.';

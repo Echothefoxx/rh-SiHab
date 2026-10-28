@@ -219,7 +219,8 @@
 }
 
 .node--type-it .field--name-field-conteudo,
-.node--type-pop .field--name-field-conteudo {
+.node--type-pop .field--name-field-conteudo,
+.node--type-dp .field--name-field-conteudo {
   max-width: 85ch;
   font-size: 1.05rem;
   line-height: 1.75;
@@ -228,8 +229,10 @@
 
 .node--type-it .field--name-field-conteudo .field__label,
 .node--type-pop .field--name-field-conteudo .field__label,
+.node--type-dp .field--name-field-conteudo .field__label,
 .node--type-it .field--name-field-midia .field__label,
-.node--type-pop .field--name-field-midia .field__label {
+.node--type-pop .field--name-field-midia .field__label,
+.node--type-dp .field--name-field-midia .field__label {
   font-size: 0.85rem;
   font-weight: 700;
   text-transform: uppercase;
@@ -339,7 +342,8 @@
 @media (min-width: 48rem) {
   .node--has-media.node--view-mode-full .node__content,
   .node--type-it.node--view-mode-full .node__content:has(.field--name-field-midia),
-  .node--type-pop.node--view-mode-full .node__content:has(.field--name-field-midia) {
+  .node--type-pop.node--view-mode-full .node__content:has(.field--name-field-midia),
+  .node--type-dp.node--view-mode-full .node__content:has(.field--name-field-midia) {
     display: grid !important;
     grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) !important;
     column-gap: 3rem !important;
@@ -349,7 +353,8 @@
 
   .node--has-media.node--view-mode-full .node__content .field--name-field-conteudo,
   .node--type-it.node--view-mode-full .node__content:has(.field--name-field-midia) .field--name-field-conteudo,
-  .node--type-pop.node--view-mode-full .node__content:has(.field--name-field-midia) .field--name-field-conteudo {
+  .node--type-pop.node--view-mode-full .node__content:has(.field--name-field-midia) .field--name-field-conteudo,
+  .node--type-dp.node--view-mode-full .node__content:has(.field--name-field-midia) .field--name-field-conteudo {
     grid-column: 1 !important;
     grid-row: 1 !important;
     max-width: 100% !important;
@@ -358,7 +363,8 @@
 
   .node--has-media.node--view-mode-full .node__content .field--name-field-midia,
   .node--type-it.node--view-mode-full .node__content:has(.field--name-field-midia) .field--name-field-midia,
-  .node--type-pop.node--view-mode-full .node__content:has(.field--name-field-midia) .field--name-field-midia {
+  .node--type-pop.node--view-mode-full .node__content:has(.field--name-field-midia) .field--name-field-midia,
+  .node--type-dp.node--view-mode-full .node__content:has(.field--name-field-midia) .field--name-field-midia {
     grid-column: 2 !important;
     grid-row: 1 !important;
     margin: 0 !important;
@@ -368,7 +374,8 @@
 
   .node--has-media.node--view-mode-full .node__content > *:not(.field--name-field-conteudo):not(.field--name-field-midia),
   .node--type-it.node--view-mode-full .node__content:has(.field--name-field-midia) > *:not(.field--name-field-conteudo):not(.field--name-field-midia),
-  .node--type-pop.node--view-mode-full .node__content:has(.field--name-field-midia) > *:not(.field--name-field-conteudo):not(.field--name-field-midia) {
+  .node--type-pop.node--view-mode-full .node__content:has(.field--name-field-midia) > *:not(.field--name-field-conteudo):not(.field--name-field-midia),
+  .node--type-dp.node--view-mode-full .node__content:has(.field--name-field-midia) > *:not(.field--name-field-conteudo):not(.field--name-field-midia) {
     grid-column: 1 / -1 !important;
     border-top: 1px solid #e2e8f0;
     padding-top: 1.5rem;

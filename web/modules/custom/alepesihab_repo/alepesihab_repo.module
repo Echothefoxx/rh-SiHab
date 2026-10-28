@@ -136,8 +136,36 @@ function alepesihab_repo_preprocess_node(&$variables) {
   }
 }
 
+function alepesihab_repo_node_presave(NodeInterface $node) {
+  $bundle = $node->bundle();
+  if (in_array($bundle, ['dp', 'pop', 'it'], TRUE)) {
+    _alepesihab_repo_sync_header_fields($node);
+    _alepesihab_repo_remove_signature_fields($node);
+  }
+
+  if (in_array($bundle, ['dp', 'pop'], TRUE)) {
+    _alepesihab_repo_sync_section_7($node);
+  }
+  elseif ($bundle === 'it') {
+    _alepesihab_repo_sync_it_header($node);
+    _alepesihab_repo_sync_it_section_5($node);
+  }
+}
+
 function alepesihab_repo_node_insert(NodeInterface $node) {
   _alepesihab_repo_sync_node_references($node);
+  if (in_array($node->bundle(), ['it', 'dp', 'pop'], TRUE)) {
+    _alepesihab_repo_sync_header_fields($node);
+    _alepesihab_repo_remove_signature_fields($node);
+    \Drupal::database()->update('node__field_conteudo')
+      ->fields(['field_conteudo_value' => $node->get('field_conteudo')->value])
+      ->condition('entity_id', $node->id())
+      ->execute();
+    \Drupal::database()->update('node_revision__field_conteudo')
+      ->fields(['field_conteudo_value' => $node->get('field_conteudo')->value])
+      ->condition('entity_id', $node->id())
+      ->execute();
+  }
 }
 
 function alepesihab_repo_node_update(NodeInterface $node) {
@@ -147,11 +175,11 @@ function alepesihab_repo_node_update(NodeInterface $node) {
 function alepesihab_repo_node_delete(NodeInterface $node) {
   $bundle = $node->bundle();
   if ($bundle === 'it') {
-    $target_bundle = 'pop';
+    $target_bundles = ['pop', 'dp'];
     $target_field = 'field_its_relevantes';
   }
-  elseif ($bundle === 'pop') {
-    $target_bundle = 'it';
+  elseif ($bundle === 'pop' || $bundle === 'dp') {
+    $target_bundles = ['it'];
     $target_field = 'field_pop_link';
   }
   else {
@@ -162,7 +190,7 @@ function alepesihab_repo_node_delete(NodeInterface $node) {
   $storage = \Drupal::entityTypeManager()->getStorage('node');
   $target_ids = $storage->getQuery()
     ->accessCheck(FALSE)
-    ->condition('type', $target_bundle)
+    ->condition('type', $target_bundles, 'IN')
     ->condition($target_field, $nid)
     ->execute();
 
@@ -194,12 +222,15 @@ function _alepesihab_repo_sync_node_references(NodeInterface $node) {
   $bundle = $node->bundle();
   if ($bundle === 'it') {
     $source_field = 'field_pop_link';
-    $target_bundle = 'pop';
+    $target_bundles = ['pop', 'dp'];
     $target_field = 'field_its_relevantes';
   }
-  elseif ($bundle === 'pop') {
+  elseif ($bundle === 'pop' || $bundle === 'dp') {
     $source_field = 'field_its_relevantes';
-    $target_bundle = 'it';
+    if (!$node->hasField($source_field) && $node->hasField('field_pop_link')) {
+      $source_field = 'field_pop_link';
+    }
+    $target_bundles = ['it'];
     $target_field = 'field_pop_link';
   }
   else {
@@ -241,7 +272,7 @@ function _alepesihab_repo_sync_node_references(NodeInterface $node) {
     if (!empty($current_ids)) {
       $target_nodes = $storage->loadMultiple($current_ids);
       foreach ($target_nodes as $target_node) {
-        if ($target_node->bundle() === $target_bundle && $target_node->hasField($target_field)) {
+        if (in_array($target_node->bundle(), $target_bundles, TRUE) && $target_node->hasField($target_field)) {
           $target_ids = [];
           foreach ($target_node->get($target_field)->getValue() as $item) {
             if (!empty($item['target_id'])) {
@@ -259,7 +290,7 @@ function _alepesihab_repo_sync_node_references(NodeInterface $node) {
     if (!empty($removed)) {
       $removed_nodes = $storage->loadMultiple($removed);
       foreach ($removed_nodes as $target_node) {
-        if ($target_node->bundle() === $target_bundle && $target_node->hasField($target_field)) {
+        if (in_array($target_node->bundle(), $target_bundles, TRUE) && $target_node->hasField($target_field)) {
           $new_values = [];
           $changed = FALSE;
           foreach ($target_node->get($target_field)->getValue() as $item) {
@@ -281,6 +312,246 @@ function _alepesihab_repo_sync_node_references(NodeInterface $node) {
   }
   finally {
     unset($syncing[$nid]);
+  }
+}
+
+/**
+ * Automatically syncs linked ITs and external links into Section 7 of field_conteudo.
+ */
+function _alepesihab_repo_sync_section_7(NodeInterface $node): void {
+  $bundle = $node->bundle();
+  if (!in_array($bundle, ['dp', 'pop'], TRUE)) {
+    return;
+  }
+  if (!$node->hasField('field_conteudo') || $node->get('field_conteudo')->isEmpty()) {
+    return;
+  }
+
+  $items = [];
+
+  // 1. Referenced IT nodes (from field_pop_link or field_its_relevantes)
+  $it_field = $node->hasField('field_pop_link') ? 'field_pop_link' : ($node->hasField('field_its_relevantes') ? 'field_its_relevantes' : NULL);
+  if ($it_field && !$node->get($it_field)->isEmpty()) {
+    foreach ($node->get($it_field) as $item) {
+      $it_node = $item->entity;
+      if ($it_node instanceof NodeInterface) {
+        $title = $it_node->label();
+        $label = (str_starts_with(strtoupper($title), 'IT') ? $title : ('IT - ' . $title));
+        $url = $it_node->toUrl()->toString();
+        $items[] = '<li style="margin-bottom: 0.35rem;"><a href="' . htmlspecialchars($url, ENT_QUOTES, 'UTF-8') . '">' . htmlspecialchars($label, ENT_QUOTES, 'UTF-8') . '</a></li>';
+      }
+    }
+  }
+
+  // 2. External links (from field_links_externos)
+  if ($node->hasField('field_links_externos') && !$node->get('field_links_externos')->isEmpty()) {
+    foreach ($node->get('field_links_externos') as $item) {
+      $uri = $item->uri;
+      if (!empty($uri)) {
+        try {
+          $url_obj = $item->getUrl();
+          $url = $url_obj ? $url_obj->toString() : $uri;
+        }
+        catch (\Exception $e) {
+          $url = $uri;
+        }
+        $title = !empty($item->title) ? $item->title : $url;
+        $items[] = '<li style="margin-bottom: 0.35rem;"><a href="' . htmlspecialchars($url, ENT_QUOTES, 'UTF-8') . '" target="_blank" rel="noopener noreferrer">' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '</a></li>';
+      }
+    }
+  }
+
+  $html = $node->get('field_conteudo')->value;
+
+  // Build replacement content for Section 7
+  if (!empty($items)) {
+    $new_content = '<ul style="margin: 0.35rem 0 0.5rem 1.5rem; padding: 0;">' . "\n        " . implode("\n        ", $items) . "\n      </ul>";
+  }
+  else {
+    $new_content = '<p></p>';
+  }
+
+  // Match Section 7 box header and replace its box-content
+  $pattern = '/(<div class="pop-box-header"[^>]*>(?:[^<]*Documentos de Refer[êe]ncia[^<]*)<\/div>\s*<div class="pop-box-content"[^>]*>)(.*?)(<\/div>)/su';
+  if (preg_match($pattern, $html)) {
+    $updated_html = preg_replace_callback($pattern, function ($m) use ($new_content) {
+      return $m[1] . "\n      " . $new_content . "\n    " . $m[3];
+    }, $html);
+
+    $node->set('field_conteudo', [
+      'value' => $updated_html,
+      'summary' => $node->get('field_conteudo')->summary,
+      'format' => $node->get('field_conteudo')->format ?: 'full_html',
+    ]);
+  }
+}
+
+/**
+ * Automatically synchronizes header fields (TÍTULO, CÓDIGO, DATA DE EMISSÃO) into field_conteudo.
+ */
+function _alepesihab_repo_sync_header_fields(NodeInterface $node): void {
+  if (!$node->hasField('field_conteudo') || $node->get('field_conteudo')->isEmpty()) {
+    return;
+  }
+
+  $html = $node->get('field_conteudo')->value;
+  if (!str_contains($html, 'pop-template')) {
+    return;
+  }
+
+  $bundle = $node->bundle();
+
+  // 1. TÍTULO
+  $title = $node->getTitle();
+  if ($title !== '') {
+    $pattern_title = '/(<strong[^>]*>\s*T[ÍI]TULO:?\s*<\/strong>)(.*?)(<\/td>)/su';
+    if (preg_match($pattern_title, $html)) {
+      $html = preg_replace_callback($pattern_title, function ($m) use ($title) {
+        return $m[1] . '&nbsp;' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . $m[3];
+      }, $html);
+    }
+  }
+
+  // 2. CÓDIGO
+  $nid = $node->id();
+  if (!$nid) {
+    $max_id = (int) \Drupal::database()->query('SELECT MAX(nid) FROM {node}')->fetchField();
+    $nid = $max_id + 1;
+  }
+  $prefix = ($bundle === 'it') ? 'IT-' : 'POP-DP-';
+  $code = $prefix . str_pad($nid, 3, '0', STR_PAD_LEFT);
+  $pattern_code = '/(<strong[^>]*>\s*C[ÓO]DIGO:?\s*<\/strong>)(.*?)(<\/td>)/su';
+  if (preg_match($pattern_code, $html)) {
+    $html = preg_replace_callback($pattern_code, function ($m) use ($code) {
+      return $m[1] . '&nbsp;' . htmlspecialchars($code, ENT_QUOTES, 'UTF-8') . $m[3];
+    }, $html);
+  }
+
+  // 3. DATA DE EMISSÃO
+  $created = $node->getCreatedTime() ?: time();
+  $date_str = date('d/m/Y', $created);
+  $pattern_date = '/(<strong[^>]*>\s*DATA\s+DE\s+EMISS[ÃA]O:?\s*<\/strong>)(.*?)(<\/td>)/su';
+  if (preg_match($pattern_date, $html)) {
+    $html = preg_replace_callback($pattern_date, function ($m) use ($date_str) {
+      return $m[1] . '&nbsp;' . htmlspecialchars($date_str, ENT_QUOTES, 'UTF-8') . $m[3];
+    }, $html);
+  }
+
+  $node->set('field_conteudo', [
+    'value' => $html,
+    'summary' => $node->get('field_conteudo')->summary,
+    'format' => $node->get('field_conteudo')->format ?: 'full_html',
+  ]);
+}
+
+/**
+ * Removes the signature / approval box from the bottom of field_conteudo.
+ */
+function _alepesihab_repo_remove_signature_fields(NodeInterface $node): void {
+  if (!$node->hasField('field_conteudo') || $node->get('field_conteudo')->isEmpty()) {
+    return;
+  }
+
+  $html = $node->get('field_conteudo')->value;
+  $pattern = '/<div[^>]*class="[^"]*pop-approval-box[^"]*"[^>]*>.*?<\/div>\s*(?=<\/div>\s*$)/su';
+  if (preg_match($pattern, $html)) {
+    $cleaned = preg_replace($pattern, '', $html);
+    $node->set('field_conteudo', [
+      'value' => $cleaned,
+      'summary' => $node->get('field_conteudo')->summary,
+      'format' => $node->get('field_conteudo')->format ?: 'full_html',
+    ]);
+  }
+}
+
+/**
+ * Automatically syncs the linked DP/POP into the IT header's "CÓD. POP REL.:".
+ */
+function _alepesihab_repo_sync_it_header(NodeInterface $node): void {
+  if ($node->bundle() !== 'it') {
+    return;
+  }
+  if (!$node->hasField('field_conteudo') || $node->get('field_conteudo')->isEmpty()) {
+    return;
+  }
+
+  $dp_links = [];
+  if ($node->hasField('field_pop_link') && !$node->get('field_pop_link')->isEmpty()) {
+    foreach ($node->get('field_pop_link') as $item) {
+      $dp_node = $item->entity;
+      if ($dp_node instanceof NodeInterface && in_array($dp_node->bundle(), ['dp', 'pop'], TRUE)) {
+        $dp_title = $dp_node->label();
+        $dp_url = $dp_node->toUrl()->toString();
+        $dp_links[] = '<a href="' . htmlspecialchars($dp_url, ENT_QUOTES, 'UTF-8') . '">' . htmlspecialchars($dp_title, ENT_QUOTES, 'UTF-8') . '</a>';
+      }
+    }
+  }
+
+  $dp_link = !empty($dp_links) ? implode(', ', $dp_links) : '';
+
+  $html = $node->get('field_conteudo')->value;
+  $pattern = '/(<strong[^>]*>\s*C[ÓO]D\.\s*POP\s*REL\.:?\s*<\/strong>)(.*?)(<\/td>)/su';
+  if (preg_match($pattern, $html)) {
+    $updated_html = preg_replace_callback($pattern, function ($m) use ($dp_link) {
+      return $m[1] . '&nbsp;' . ($dp_link ?: '') . $m[3];
+    }, $html);
+
+    $node->set('field_conteudo', [
+      'value' => $updated_html,
+      'summary' => $node->get('field_conteudo')->summary,
+      'format' => $node->get('field_conteudo')->format ?: 'full_html',
+    ]);
+  }
+}
+
+/**
+ * Automatically syncs external links into Section 5 (Anexos/Apêndices) of IT field_conteudo.
+ */
+function _alepesihab_repo_sync_it_section_5(NodeInterface $node): void {
+  if ($node->bundle() !== 'it') {
+    return;
+  }
+  if (!$node->hasField('field_conteudo') || $node->get('field_conteudo')->isEmpty()) {
+    return;
+  }
+  if (!$node->hasField('field_links_externos') || $node->get('field_links_externos')->isEmpty()) {
+    return;
+  }
+
+  $items = [];
+  foreach ($node->get('field_links_externos') as $item) {
+    $uri = $item->uri;
+    if (!empty($uri)) {
+      try {
+        $url_obj = $item->getUrl();
+        $url = $url_obj ? $url_obj->toString() : $uri;
+      }
+      catch (\Exception $e) {
+        $url = $uri;
+      }
+      $title = !empty($item->title) ? $item->title : $url;
+      $items[] = '<li style="margin-bottom: 0.35rem;"><a href="' . htmlspecialchars($url, ENT_QUOTES, 'UTF-8') . '" target="_blank" rel="noopener noreferrer">' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '</a></li>';
+    }
+  }
+
+  if (empty($items)) {
+    return;
+  }
+
+  $html = $node->get('field_conteudo')->value;
+  $new_content = '<ul style="margin: 0.35rem 0 0.5rem 1.5rem; padding: 0;">' . "\n        " . implode("\n        ", $items) . "\n      </ul>";
+
+  $pattern = '/(<div class="pop-box-header"[^>]*>(?:[^<]*Anexos\s*\/\s*Ap[êe]ndices[^<]*)<\/div>\s*<div class="pop-box-content"[^>]*>)(.*?)(<\/div>)/su';
+  if (preg_match($pattern, $html)) {
+    $updated_html = preg_replace_callback($pattern, function ($m) use ($new_content) {
+      return $m[1] . "\n      " . $new_content . "\n    " . $m[3];
+    }, $html);
+
+    $node->set('field_conteudo', [
+      'value' => $updated_html,
+      'summary' => $node->get('field_conteudo')->summary,
+      'format' => $node->get('field_conteudo')->format ?: 'full_html',
+    ]);
   }
 }
 
@@ -376,7 +647,7 @@ function alepesihab_repo_preprocess_page_title(array &$variables): void {
   }
 
   $bundle = $node->bundle();
-  if (!in_array($bundle, ['it', 'pop'], TRUE)) {
+  if (!in_array($bundle, ['it', 'pop', 'dp'], TRUE)) {
     return;
   }
 
@@ -404,6 +675,14 @@ function _alepesihab_repo_get_back_url(NodeInterface $node): string {
   $alias_manager = \Drupal::service('path_alias.manager');
 
   if ($bundle === 'it') {
+    if ($node->hasField('field_pop_link') && !$node->get('field_pop_link')->isEmpty()) {
+      foreach ($node->get('field_pop_link') as $item) {
+        $first_target = $item->entity;
+        if ($first_target instanceof NodeInterface && in_array($first_target->bundle(), ['dp', 'pop'], TRUE)) {
+          return $first_target->toUrl()->toString();
+        }
+      }
+    }
     if ($node->hasField('field_taxonomia') && !$node->get('field_taxonomia')->isEmpty()) {
       $term = $node->get('field_taxonomia')->entity;
       if ($term instanceof TermInterface) {
@@ -415,11 +694,17 @@ function _alepesihab_repo_get_back_url(NodeInterface $node): string {
     return '/repo';
   }
 
-  if ($bundle === 'pop') {
+  if ($bundle === 'pop' || $bundle === 'dp') {
     if ($node->hasField('field_its_relevantes') && !$node->get('field_its_relevantes')->isEmpty()) {
       $it_node = $node->get('field_its_relevantes')->entity;
       if ($it_node instanceof NodeInterface) {
         return $it_node->toUrl()->toString();
+      }
+    }
+    if ($node->hasField('field_pop_link') && !$node->get('field_pop_link')->isEmpty()) {
+      $first_target = $node->get('field_pop_link')->first()?->entity;
+      if ($first_target instanceof NodeInterface && $first_target->bundle() === 'it') {
+        return $first_target->toUrl()->toString();
       }
     }
     return '/repo';
@@ -427,6 +712,20 @@ function _alepesihab_repo_get_back_url(NodeInterface $node): string {
 
   return '/repo';
 }
+
+/**
+ * Implements hook_form_BASE_FORM_ID_alter() for node_form.
+ */
+function alepesihab_repo_form_node_form_alter(array &$form, FormStateInterface $form_state, string $form_id): void {
+  $form_object = $form_state->getFormObject();
+  if (method_exists($form_object, 'getEntity')) {
+    $node = $form_object->getEntity();
+    if ($node instanceof NodeInterface && in_array($node->bundle(), ['dp', 'pop', 'it'], TRUE)) {
+      $form['#attached']['library'][] = 'alepesihab_repo/pop_template';
+    }
+  }
+}
+
 
 
 

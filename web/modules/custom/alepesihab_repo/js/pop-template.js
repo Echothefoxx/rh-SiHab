@@ -15,11 +15,12 @@
       el.classList.contains('pop-header-title-cell') ||
       el.classList.contains('pop-header-logo-cell') ||
       el.classList.contains('pop-box-header') ||
-      el.matches('.pop-header-subject-cell strong') ||
-      el.matches('.pop-header-meta-cell strong') ||
-      el.matches('.pop-approval-table strong') ||
-      el.matches('.pop-version-table th') ||
-      el.matches('.pop-approval-table th') ||
+      el.classList.contains('pop-box') ||
+      el.classList.contains('pop-header-table') ||
+      el.classList.contains('pop-template') ||
+      Boolean(el.matches && el.matches(
+        '.pop-header-subject-cell strong, .pop-header-meta-cell strong, .pop-approval-table strong, .pop-version-table th, .pop-approval-table th'
+      )) ||
       el.getAttribute('contenteditable') === 'false'
     );
   }
@@ -107,6 +108,16 @@
       if (!next) {
         const textNode = document.createTextNode(' ');
         label.parentNode.appendChild(textNode);
+      }
+    });
+
+    // 6. Section box contents: ensure each has at least an editable block element
+    const contentBoxes = root.querySelectorAll('.pop-box-content');
+    contentBoxes.forEach((box) => {
+      if (box.children.length === 0) {
+        const p = document.createElement('p');
+        p.appendChild(document.createElement('br'));
+        box.appendChild(p);
       }
     });
   }
@@ -393,72 +404,347 @@
     }
   }
 
-  function handleKeydown(e) {
-    if (e.key !== 'Backspace' && e.key !== 'Delete') {
-      return;
+  // Checks if text/nodes inside an element (excluding protected elements/labels) are completely empty
+  function isElementTextEmpty(el, excludeSelector) {
+    if (!el) return true;
+    if (el.querySelector && el.querySelector('img, table, iframe, hr, video, audio, input, textarea')) {
+      return false;
     }
+    if (excludeSelector && el.querySelector && el.querySelector(excludeSelector)) {
+      try {
+        const clone = el.cloneNode(true);
+        const toRemove = clone.querySelectorAll(excludeSelector);
+        toRemove.forEach((n) => n.remove());
+        const text = (clone.textContent || '').replace(/[\s\u00A0\u200B\uFEFF]/g, '');
+        return text === '';
+      } catch (err) {
+        // Fallback
+      }
+    }
+    const text = (el.textContent || '').replace(/[\s\u00A0\u200B\uFEFF]/g, '');
+    return text === '';
+  }
 
+  // Checks if range is at the visual start of a container element
+  function isAtStartOfContainer(container, range) {
+    if (!container || !range) return false;
+    try {
+      const preRange = document.createRange();
+      preRange.setStart(container, 0);
+      preRange.setEnd(range.startContainer, range.startOffset);
+      const text = preRange.toString().replace(/[\s\u00A0\u200B\uFEFF]/g, '');
+      if (text.length > 0) return false;
+      const frag = preRange.cloneContents();
+      return !frag.querySelector('img, table, hr, iframe, video, audio');
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // Checks if range is at the visual end of a container element
+  function isAtEndOfContainer(container, range) {
+    if (!container || !range) return false;
+    try {
+      const postRange = document.createRange();
+      postRange.setStart(range.endContainer, range.endOffset);
+      postRange.setEnd(container, container.childNodes.length);
+      const text = postRange.toString().replace(/[\s\u00A0\u200B\uFEFF]/g, '');
+      if (text.length > 0) return false;
+      const frag = postRange.cloneContents();
+      return !frag.querySelector('img, table, hr, iframe, video, audio');
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // Checks if range contains any protected element
+  function rangeContainsProtected(range) {
+    if (!range) return false;
+    if (isProtectedElement(range.startContainer) || isProtectedElement(range.startContainer.parentElement)) {
+      return true;
+    }
+    if (isProtectedElement(range.endContainer) || isProtectedElement(range.endContainer.parentElement)) {
+      return true;
+    }
+    try {
+      const clone = range.cloneContents();
+      if (clone.querySelector('.pop-field-label, .pop-box-header, .pop-header-title-cell, .pop-header-logo-cell, .pop-header-table, .pop-box, [contenteditable="false"]')) {
+        return true;
+      }
+    } catch (e) {
+      // Ignore
+    }
+    return false;
+  }
+
+  function shouldLockBackspace() {
     const sel = window.getSelection();
-    if (!sel || !sel.rangeCount) return;
-
+    if (!sel || !sel.rangeCount) return false;
     const range = sel.getRangeAt(0);
 
-    if (e.key === 'Backspace') {
-      if (sel.isCollapsed) {
-        const container = range.startContainer;
-        const offset = range.startOffset;
+    const startEl = range.startContainer.nodeType === Node.ELEMENT_NODE
+      ? range.startContainer
+      : range.startContainer.parentElement;
+    if (!startEl) return false;
 
-        if (container.nodeType === Node.TEXT_NODE) {
-          const prev = container.previousSibling;
-          if (prev && isProtectedElement(prev)) {
-            if (offset === 0) {
-              e.preventDefault();
-              e.stopPropagation();
-              return;
-            }
-          }
-        } else if (container.nodeType === Node.ELEMENT_NODE) {
-          if (offset > 0) {
-            const childBefore = container.childNodes[offset - 1];
-            if (childBefore && isProtectedElement(childBefore)) {
-              e.preventDefault();
-              e.stopPropagation();
-              return;
-            }
-          }
+    const popTemplate = startEl.closest('.pop-template');
+    if (!popTemplate) return false;
+
+    // Non-collapsed selection (highlighted text)
+    if (!sel.isCollapsed) {
+      if (rangeContainsProtected(range)) {
+        return true;
+      }
+      const startBox = startEl.closest('.pop-box-content');
+      const endEl = range.endContainer.nodeType === Node.ELEMENT_NODE
+        ? range.endContainer
+        : range.endContainer.parentElement;
+      const endBox = endEl ? endEl.closest('.pop-box-content') : null;
+      if (startBox !== endBox) {
+        return true;
+      }
+      const startCell = startEl.closest('td, th');
+      const endCell = endEl ? endEl.closest('td, th') : null;
+      if (startCell !== endCell) {
+        return true;
+      }
+      return false;
+    }
+
+    // Collapsed selection (single cursor):
+
+    // 1. If cursor is directly inside a protected element
+    if (isProtectedElement(range.startContainer) || isProtectedElement(range.startContainer.parentElement)) {
+      return true;
+    }
+
+    // 2. Section Content (.pop-box-content)
+    const boxContent = startEl.closest('.pop-box-content');
+    if (boxContent) {
+      // If the section content is empty (e.g. <p></p>, <p><br></p>, whitespace)
+      if (isElementTextEmpty(boxContent)) {
+        return true;
+      }
+
+      // Find the direct child block inside boxContent
+      let block = range.startContainer;
+      while (block && block.parentNode !== boxContent) {
+        block = block.parentNode;
+      }
+
+      if (!block || block === boxContent) {
+        if (isAtStartOfContainer(boxContent, range)) {
+          return true;
         }
       } else {
-        if (
-          isProtectedElement(range.startContainer) ||
-          isProtectedElement(range.startContainer.parentElement) ||
-          (range.cloneContents && range.cloneContents().querySelector && range.cloneContents().querySelector('.pop-field-label, [contenteditable="false"]'))
-        ) {
-          e.preventDefault();
-          e.stopPropagation();
+        // If this is the first block in the section, locking backspace at its start
+        // prevents merging backwards into the section header.
+        const isFirstBlock = !block.previousElementSibling;
+        if (isFirstBlock && isAtStartOfContainer(block, range)) {
+          return true;
+        }
+        // If the block itself is empty and has no previous sibling element
+        if (isFirstBlock && isElementTextEmpty(block)) {
+          return true;
         }
       }
-    } else if (e.key === 'Delete') {
-      if (sel.isCollapsed) {
-        const container = range.startContainer;
-        const offset = range.startOffset;
+    }
 
-        if (container.nodeType === Node.TEXT_NODE) {
-          if (offset === container.textContent.length) {
-            const next = container.nextSibling;
-            if (next && isProtectedElement(next)) {
-              e.preventDefault();
-              e.stopPropagation();
-              return;
-            }
+    // 3. Header Cells with Labels (.pop-header-subject-cell, .pop-header-meta-cell)
+    const headerCell = startEl.closest('.pop-header-subject-cell, .pop-header-meta-cell');
+    if (headerCell) {
+      if (isElementTextEmpty(headerCell, '.pop-field-label, strong')) {
+        return true;
+      }
+      const label = headerCell.querySelector('.pop-field-label, strong');
+      if (label) {
+        try {
+          const preRange = document.createRange();
+          preRange.setStartAfter(label);
+          preRange.setEnd(range.startContainer, range.startOffset);
+          const text = preRange.toString().replace(/[\s\u00A0\u200B\uFEFF]/g, '');
+          if (text === '') {
+            return true;
           }
-        } else if (container.nodeType === Node.ELEMENT_NODE) {
-          const childAfter = container.childNodes[offset];
-          if (childAfter && isProtectedElement(childAfter)) {
-            e.preventDefault();
-            e.stopPropagation();
-            return;
-          }
+        } catch (e) {
+          return true;
         }
+      } else if (isAtStartOfContainer(headerCell, range)) {
+        return true;
+      }
+    }
+
+    // 4. Table Cells (.pop-version-table td, table td inside pop-template)
+    const tableCell = startEl.closest('.pop-version-table td, .pop-approval-table td, table td');
+    if (tableCell && tableCell.closest('.pop-template')) {
+      if (isElementTextEmpty(tableCell)) {
+        return true;
+      }
+      if (isAtStartOfContainer(tableCell, range)) {
+        return true;
+      }
+    }
+
+    // 5. Check if immediate previous sibling is a protected element
+    const container = range.startContainer;
+    const offset = range.startOffset;
+    if (container.nodeType === Node.TEXT_NODE) {
+      const prev = container.previousSibling;
+      if (prev && isProtectedElement(prev)) {
+        const textBefore = container.textContent.substring(0, offset).replace(/[\s\u00A0\u200B\uFEFF]/g, '');
+        if (textBefore === '') {
+          return true;
+        }
+      }
+    } else if (container.nodeType === Node.ELEMENT_NODE) {
+      if (offset > 0) {
+        const childBefore = container.childNodes[offset - 1];
+        if (childBefore && isProtectedElement(childBefore)) {
+          return true;
+        }
+      }
+      if (offset === 0) {
+        const prev = container.previousSibling;
+        if (prev && isProtectedElement(prev)) {
+          return true;
+        }
+      }
+    }
+
+    return false;
+  }
+
+  function shouldLockDelete() {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return false;
+    const range = sel.getRangeAt(0);
+
+    const startEl = range.startContainer.nodeType === Node.ELEMENT_NODE
+      ? range.startContainer
+      : range.startContainer.parentElement;
+    if (!startEl) return false;
+
+    const popTemplate = startEl.closest('.pop-template');
+    if (!popTemplate) return false;
+
+    if (!sel.isCollapsed) {
+      if (rangeContainsProtected(range)) {
+        return true;
+      }
+      const startBox = startEl.closest('.pop-box-content');
+      const endEl = range.endContainer.nodeType === Node.ELEMENT_NODE
+        ? range.endContainer
+        : range.endContainer.parentElement;
+      const endBox = endEl ? endEl.closest('.pop-box-content') : null;
+      if (startBox !== endBox) {
+        return true;
+      }
+      const startCell = startEl.closest('td, th');
+      const endCell = endEl ? endEl.closest('td, th') : null;
+      if (startCell !== endCell) {
+        return true;
+      }
+      return false;
+    }
+
+    // 1. Protected element
+    if (isProtectedElement(range.startContainer) || isProtectedElement(range.startContainer.parentElement)) {
+      return true;
+    }
+
+    // 2. Section Content (.pop-box-content)
+    const boxContent = startEl.closest('.pop-box-content');
+    if (boxContent) {
+      if (isElementTextEmpty(boxContent)) {
+        return true;
+      }
+      let block = range.endContainer;
+      while (block && block.parentNode !== boxContent) {
+        block = block.parentNode;
+      }
+      if (!block || block === boxContent) {
+        if (isAtEndOfContainer(boxContent, range)) {
+          return true;
+        }
+      } else {
+        const isLastBlock = !block.nextElementSibling;
+        if (isLastBlock && isAtEndOfContainer(block, range)) {
+          return true;
+        }
+      }
+    }
+
+    // 3. Header Cells
+    const headerCell = startEl.closest('.pop-header-subject-cell, .pop-header-meta-cell');
+    if (headerCell) {
+      if (isElementTextEmpty(headerCell, '.pop-field-label, strong')) {
+        return true;
+      }
+      if (isAtEndOfContainer(headerCell, range)) {
+        return true;
+      }
+    }
+
+    // 4. Table Cells
+    const tableCell = startEl.closest('.pop-version-table td, .pop-approval-table td, table td');
+    if (tableCell && tableCell.closest('.pop-template')) {
+      if (isElementTextEmpty(tableCell)) {
+        return true;
+      }
+      if (isAtEndOfContainer(tableCell, range)) {
+        return true;
+      }
+    }
+
+    // 5. Next sibling is protected
+    const container = range.startContainer;
+    const offset = range.startOffset;
+    if (container.nodeType === Node.TEXT_NODE) {
+      const textAfter = container.textContent.substring(offset).replace(/[\s\u00A0\u200B\uFEFF]/g, '');
+      if (textAfter === '') {
+        const next = container.nextSibling;
+        if (next && isProtectedElement(next)) {
+          return true;
+        }
+      }
+    } else if (container.nodeType === Node.ELEMENT_NODE) {
+      const childAfter = container.childNodes[offset];
+      if (childAfter && isProtectedElement(childAfter)) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  function handleKeydown(e) {
+    if (e.key === 'Backspace') {
+      if (shouldLockBackspace()) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+      }
+    } else if (e.key === 'Delete') {
+      if (shouldLockDelete()) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+      }
+    }
+  }
+
+  function handleBeforeInput(e) {
+    if (e.inputType === 'deleteContentBackward') {
+      if (shouldLockBackspace()) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+      }
+    } else if (e.inputType === 'deleteContentForward') {
+      if (shouldLockDelete()) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
       }
     }
   }
@@ -491,10 +777,46 @@
     sel.addRange(range);
   }
 
+  function attachCKEditor(editor) {
+    if (!editor || editor._alepesihabAttached) return;
+    editor._alepesihabAttached = true;
+
+    try {
+      if (editor.keystrokes) {
+        editor.keystrokes.set('Backspace', (keyEvtData, cancel) => {
+          if (shouldLockBackspace()) {
+            cancel();
+          }
+        }, { priority: 'highest' });
+
+        editor.keystrokes.set('Delete', (keyEvtData, cancel) => {
+          if (shouldLockDelete()) {
+            cancel();
+          }
+        }, { priority: 'highest' });
+      }
+
+      if (editor.editing && editor.editing.view && editor.editing.view.document) {
+        editor.editing.view.document.on('delete', (evt, data) => {
+          if (data.direction === 'backward' && shouldLockBackspace()) {
+            evt.stop();
+          } else if (data.direction === 'forward' && shouldLockDelete()) {
+            evt.stop();
+          }
+        }, { priority: 'highest' });
+      }
+    } catch (err) {
+      // Ignore if CKEditor internal API differs
+    }
+  }
+
   Drupal.behaviors.alepesihabPopTemplate = {
     attach: function (context) {
       if (!window._alepesihabPopKeydownAttached) {
+        window.addEventListener('keydown', handleKeydown, true);
         document.addEventListener('keydown', handleKeydown, true);
+        window.addEventListener('beforeinput', handleBeforeInput, true);
+        document.addEventListener('beforeinput', handleBeforeInput, true);
         document.addEventListener('click', handleClick, true);
         window._alepesihabPopKeydownAttached = true;
       }
@@ -511,6 +833,13 @@
         syncItSection5(ed);
         syncItHeader(ed);
       });
+
+      // Attach CKEditor 5 keystroke hooks
+      if (window.Drupal && Drupal.CKEditor5Instances) {
+        Drupal.CKEditor5Instances.forEach((editor) => {
+          attachCKEditor(editor);
+        });
+      }
 
       // Listen to changes in form fields (Title, Date, references, links)
       if (!window._alepesihabSection7ListenersAttached) {
@@ -566,6 +895,12 @@
               }
             });
           });
+
+          if (window.Drupal && Drupal.CKEditor5Instances) {
+            Drupal.CKEditor5Instances.forEach((editor) => {
+              attachCKEditor(editor);
+            });
+          }
         });
 
         observer.observe(document.body, { childList: true, subtree: true });
@@ -576,6 +911,7 @@
       if (window.Drupal && Drupal.CKEditor5Instances) {
         Drupal.CKEditor5Instances.forEach((editor) => {
           try {
+            attachCKEditor(editor);
             if (editor && editor.ui && editor.ui.view && editor.ui.view.element) {
               const el = editor.ui.view.element;
               protectElements(el);

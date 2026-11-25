@@ -6,6 +6,10 @@ use Drupal\node\NodeInterface;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\views\ViewExecutable;
 use Drupal\views\Plugin\views\query\QueryPluginBase;
+use Drupal\Core\Session\AccountInterface;
+use Drupal\Core\Access\AccessResult;
+use Drupal\Core\Access\AccessResultInterface;
+use Drupal\permissions_by_term\Service\NodeAccess;
 
 use Drupal\Core\Cache\Cache;
 use Drupal\Core\Cache\CacheableMetadata;
@@ -40,21 +44,77 @@ function alepesihab_repo_views_pre_render(ViewExecutable $view): void {
   }
 
   $metadata = new CacheableMetadata();
-  $metadata->addCacheTags(['taxonomy_term_list:programas']);
-  $metadata->addCacheContexts(['url.path']);
+  $metadata->addCacheTags([
+    'taxonomy_term_list:programas',
+    'taxonomy_term_list:superintendencias',
+    'node_list:dp',
+    'node_list:it',
+    'permissions_by_term:access_result_cache',
+  ]);
+  $metadata->addCacheContexts(['user', 'url.path', 'url.query_args']);
 
   if (isset($view->element)) {
     $metadata->applyTo($view->element);
   }
 }
 
+/**
+ * Checks if the given account (or current user) is an administrator.
+ */
+function _alepesihab_repo_is_admin(?AccountInterface $account = NULL): bool {
+  if (!$account) {
+    $account = \Drupal::currentUser();
+  }
+  return (int) $account->id() === 1 || $account->hasPermission('bypass node access') || $account->hasRole('administrator');
+}
+
+/**
+ * Returns taxonomy terms from 'programas' that have accessible published nodes.
+ *
+ * For administrators, returns all terms in 'programas' regardless of PBT restrictions.
+ * Respects node access permissions (including taxonomy "Superintendências") for regular users.
+ *
+ * @return \Drupal\taxonomy\TermInterface[]
+ */
+function _alepesihab_repo_get_accessible_program_terms(): array {
+  $term_storage = \Drupal::entityTypeManager()->getStorage('taxonomy_term');
+
+  if (_alepesihab_repo_is_admin()) {
+    $terms = $term_storage->loadTree('programas', 0, NULL, TRUE);
+    uasort($terms, fn($a, $b) => $a->getWeight() <=> $b->getWeight() ?: strcasecmp($a->label(), $b->label()));
+    return $terms;
+  }
+
+  $query = \Drupal::database()->select('node_field_data', 'n');
+  $query->join('node__field_taxonomia', 't', 'n.nid = t.entity_id');
+  $query->fields('t', ['field_taxonomia_target_id']);
+  $query->condition('n.type', ['dp', 'it'], 'IN');
+  $query->condition('n.status', 1);
+  $query->addTag('node_access');
+  $term_ids = $query->distinct()->execute()->fetchCol();
+
+  if (empty($term_ids)) {
+    return [];
+  }
+
+  $terms = $term_storage->loadMultiple($term_ids);
+
+  $terms = array_filter($terms, fn($t) => $t instanceof TermInterface && $t->bundle() === 'programas');
+  uasort($terms, fn($a, $b) => $a->getWeight() <=> $b->getWeight() ?: strcasecmp($a->label(), $b->label()));
+
+  return $terms;
+}
+
 function _alepesihab_repo_build_category_nav_html(ViewExecutable $view): string {
   $active_arg = !empty($view->args[0]) ? strtolower((string) $view->args[0]) : '';
 
+  $terms = _alepesihab_repo_get_accessible_program_terms();
+  if (empty($terms)) {
+    return '';
+  }
+
   $alias_cleaner = \Drupal::service('pathauto.alias_cleaner');
   $alias_manager = \Drupal::service('path_alias.manager');
-  $term_storage = \Drupal::entityTypeManager()->getStorage('taxonomy_term');
-  $terms = $term_storage->loadTree('programas', 0, NULL, TRUE);
 
   $is_all_active = ($active_arg === '');
   $html = '<nav class="repo-category-nav">';
@@ -78,28 +138,30 @@ function _alepesihab_repo_build_category_nav_html(ViewExecutable $view): string 
 
 function alepesihab_repo_taxonomy_term_insert(TermInterface $term) {
   _alepesihab_repo_sync_term_alias($term);
-  if ($term->bundle() === 'programas') {
-    Cache::invalidateTags(['taxonomy_term_list:programas']);
+  if (in_array($term->bundle(), ['programas', 'superintendencias'], TRUE)) {
+    Cache::invalidateTags(['taxonomy_term_list:' . $term->bundle(), 'permissions_by_term:access_result_cache', 'node_list:dp', 'node_list:it']);
   }
 }
 
 function alepesihab_repo_taxonomy_term_update(TermInterface $term) {
   _alepesihab_repo_sync_term_alias($term);
-  if ($term->bundle() === 'programas') {
-    Cache::invalidateTags(['taxonomy_term_list:programas']);
+  if (in_array($term->bundle(), ['programas', 'superintendencias'], TRUE)) {
+    Cache::invalidateTags(['taxonomy_term_list:' . $term->bundle(), 'permissions_by_term:access_result_cache', 'node_list:dp', 'node_list:it']);
   }
 }
 
 function alepesihab_repo_taxonomy_term_delete(TermInterface $term) {
-  if ($term->bundle() === 'programas') {
-    $clean = \Drupal::service('pathauto.alias_cleaner')->cleanString($term->label());
-    $target_alias = '/' . $clean;
-    $storage = \Drupal::entityTypeManager()->getStorage('path_alias');
-    $existing = $storage->loadByProperties(['alias' => $target_alias]);
-    foreach ($existing as $alias_entity) {
-      $alias_entity->delete();
+  if (in_array($term->bundle(), ['programas', 'superintendencias'], TRUE)) {
+    if ($term->bundle() === 'programas') {
+      $clean = \Drupal::service('pathauto.alias_cleaner')->cleanString($term->label());
+      $target_alias = '/' . $clean;
+      $storage = \Drupal::entityTypeManager()->getStorage('path_alias');
+      $existing = $storage->loadByProperties(['alias' => $target_alias]);
+      foreach ($existing as $alias_entity) {
+        $alias_entity->delete();
+      }
     }
-    Cache::invalidateTags(['taxonomy_term_list:programas']);
+    Cache::invalidateTags(['taxonomy_term_list:' . $term->bundle(), 'permissions_by_term:access_result_cache', 'node_list:dp', 'node_list:it']);
   }
 }
 
@@ -166,10 +228,16 @@ function alepesihab_repo_node_insert(NodeInterface $node) {
       ->condition('entity_id', $node->id())
       ->execute();
   }
+  if ($node->hasField('field_pbt')) {
+    NodeAccess::rebuildNodeAccessOne((int) $node->id());
+  }
 }
 
 function alepesihab_repo_node_update(NodeInterface $node) {
   _alepesihab_repo_sync_node_references($node);
+  if ($node->hasField('field_pbt')) {
+    NodeAccess::rebuildNodeAccessOne((int) $node->id());
+  }
 }
 
 function alepesihab_repo_node_delete(NodeInterface $node) {
@@ -282,6 +350,21 @@ function _alepesihab_repo_sync_node_references(NodeInterface $node) {
           if (!in_array($nid, $target_ids, TRUE)) {
             $target_node->get($target_field)->appendItem(['target_id' => $nid]);
             $target_node->save();
+          }
+        }
+      }
+
+      // Synchronize field_pbt (Superintendências) between linked nodes.
+      if ($node->hasField('field_pbt')) {
+        $pbt_values = $node->get('field_pbt')->getValue();
+        foreach ($target_nodes as $target_node) {
+          if ($target_node->hasField('field_pbt') && in_array($target_node->bundle(), $target_bundles, TRUE)) {
+            $target_pbt = $target_node->get('field_pbt')->getValue();
+            if ($target_pbt != $pbt_values) {
+              $target_node->set('field_pbt', $pbt_values);
+              $target_node->save();
+              NodeAccess::rebuildNodeAccessOne((int) $target_node->id());
+            }
           }
         }
       }
@@ -610,6 +693,9 @@ function alepesihab_repo_views_query_alter(ViewExecutable $view, QueryPluginBase
     $pop_subquery->fields('pl', ['entity_id']);
     $pop_subquery->where('pl.entity_id = node_field_data.nid');
     $pop_subquery->condition('pop_node.title', $like, 'LIKE');
+    if (!_alepesihab_repo_is_admin()) {
+      $pop_subquery->addTag('node_access');
+    }
     $or->exists($pop_subquery);
   }
 
@@ -662,7 +748,7 @@ function alepesihab_repo_preprocess_page_title(array &$variables): void {
 
   $metadata = new CacheableMetadata();
   $metadata->addCacheableDependency($node);
-  $metadata->addCacheContexts(['url.path']);
+  $metadata->addCacheContexts(['url.path', 'user.node_grants:view']);
   $metadata->applyTo($variables['title_prefix']['alepesihab_back_button']);
 }
 
@@ -673,12 +759,13 @@ function _alepesihab_repo_get_back_url(NodeInterface $node): string {
   $bundle = $node->bundle();
   $alias_cleaner = \Drupal::service('pathauto.alias_cleaner');
   $alias_manager = \Drupal::service('path_alias.manager');
+  $is_admin = _alepesihab_repo_is_admin();
 
   if ($bundle === 'it') {
     if ($node->hasField('field_pop_link') && !$node->get('field_pop_link')->isEmpty()) {
       foreach ($node->get('field_pop_link') as $item) {
         $first_target = $item->entity;
-        if ($first_target instanceof NodeInterface && in_array($first_target->bundle(), ['dp', 'pop'], TRUE)) {
+        if ($first_target instanceof NodeInterface && in_array($first_target->bundle(), ['dp', 'pop'], TRUE) && ($is_admin || $first_target->access('view'))) {
           return $first_target->toUrl()->toString();
         }
       }
@@ -697,14 +784,22 @@ function _alepesihab_repo_get_back_url(NodeInterface $node): string {
   if ($bundle === 'pop' || $bundle === 'dp') {
     if ($node->hasField('field_its_relevantes') && !$node->get('field_its_relevantes')->isEmpty()) {
       $it_node = $node->get('field_its_relevantes')->entity;
-      if ($it_node instanceof NodeInterface) {
+      if ($it_node instanceof NodeInterface && ($is_admin || $it_node->access('view'))) {
         return $it_node->toUrl()->toString();
       }
     }
     if ($node->hasField('field_pop_link') && !$node->get('field_pop_link')->isEmpty()) {
       $first_target = $node->get('field_pop_link')->first()?->entity;
-      if ($first_target instanceof NodeInterface && $first_target->bundle() === 'it') {
+      if ($first_target instanceof NodeInterface && $first_target->bundle() === 'it' && ($is_admin || $first_target->access('view'))) {
         return $first_target->toUrl()->toString();
+      }
+    }
+    if ($node->hasField('field_taxonomia') && !$node->get('field_taxonomia')->isEmpty()) {
+      $term = $node->get('field_taxonomia')->entity;
+      if ($term instanceof TermInterface) {
+        $clean = $alias_cleaner->cleanString($term->label());
+        $alias = $alias_manager->getAliasByPath('/repo/' . $clean);
+        return !empty($alias) ? $alias : ('/' . $clean);
       }
     }
     return '/repo';
@@ -725,6 +820,325 @@ function alepesihab_repo_form_node_form_alter(array &$form, FormStateInterface $
     }
   }
 }
+
+/**
+ * Implements hook_form_FORM_ID_alter() for user_form.
+ */
+function alepesihab_repo_form_user_form_alter(array &$form, FormStateInterface $form_state, string $form_id): void {
+  $form['actions']['submit']['#submit'][] = '_alepesihab_repo_user_form_submit_invalidate_cache';
+}
+
+/**
+ * Invalidate access cache tags when user permissions are updated.
+ */
+function _alepesihab_repo_user_form_submit_invalidate_cache(array &$form, FormStateInterface $form_state): void {
+  Cache::invalidateTags(['permissions_by_term:access_result_cache', 'node_list:dp', 'node_list:it']);
+}
+
+/**
+ * Returns accessible taxonomy terms from 'superintendencias' for a user dynamically.
+ *
+ * - Admin users have access to all terms (existing and future).
+ * - Regular users have access to their directly assigned terms AND all descendant terms
+ *   (higher taxonomy can dynamically access all subordinate departments/future terms).
+ *
+ * @param int $uid
+ *   The user ID.
+ *
+ * @return int[]
+ *   Array of accessible term IDs.
+ */
+function _alepesihab_repo_get_user_accessible_superintendencias_tids(int $uid): array {
+  static $cache = [];
+  if (isset($cache[$uid])) {
+    return $cache[$uid];
+  }
+
+  if ($uid === 0) {
+    $cache[$uid] = [];
+    return [];
+  }
+
+  $user = \Drupal\user\Entity\User::load($uid);
+  if (!$user) {
+    $cache[$uid] = [];
+    return [];
+  }
+
+  $term_storage = \Drupal::entityTypeManager()->getStorage('taxonomy_term');
+
+  if (_alepesihab_repo_is_admin($user)) {
+    $all_tids = $term_storage->getQuery()
+      ->accessCheck(FALSE)
+      ->condition('vid', 'superintendencias')
+      ->execute();
+    $cache[$uid] = array_values(array_map('intval', $all_tids));
+    return $cache[$uid];
+  }
+
+  $database = \Drupal::database();
+  $direct_tids = $database->select('permissions_by_term_user', 'pu')
+    ->fields('pu', ['tid'])
+    ->condition('uid', $uid)
+    ->execute()
+    ->fetchCol();
+
+  $roles = $user->getRoles();
+  if (!empty($roles)) {
+    $role_tids = $database->select('permissions_by_term_role', 'pr')
+      ->fields('pr', ['tid'])
+      ->condition('rid', $roles, 'IN')
+      ->execute()
+      ->fetchCol();
+    $direct_tids = array_merge($direct_tids, $role_tids);
+  }
+
+  if (empty($direct_tids)) {
+    $cache[$uid] = [];
+    return [];
+  }
+
+  $direct_tids = array_unique(array_map('intval', $direct_tids));
+  $accessible_tids = $direct_tids;
+
+  // Dynamic hierarchy:
+  // For each directly assigned term, dynamically expand all descendants.
+  // Any future taxonomy created under an assigned term is automatically accessible
+  // to this higher taxonomy user without manual updates.
+  foreach ($direct_tids as $tid) {
+    $children = $term_storage->loadTree('superintendencias', $tid);
+    foreach ($children as $child) {
+      $accessible_tids[] = (int) $child->tid;
+    }
+  }
+
+  $cache[$uid] = array_values(array_unique($accessible_tids));
+  return $cache[$uid];
+}
+
+/**
+ * Checks whether a given taxonomy term is accessible to the account.
+ */
+function _alepesihab_repo_is_term_accessible(int $tid, ?AccountInterface $account = NULL): bool {
+  if (!$account) {
+    $account = \Drupal::currentUser();
+  }
+  if (_alepesihab_repo_is_admin($account)) {
+    return TRUE;
+  }
+  $uid = (int) $account->id();
+  if ($uid === 0) {
+    return FALSE;
+  }
+  $accessible_tids = _alepesihab_repo_get_user_accessible_superintendencias_tids($uid);
+  return in_array($tid, $accessible_tids, TRUE);
+}
+
+/**
+ * Checks whether a node with field_pbt is accessible to the account.
+ */
+function _alepesihab_repo_is_node_pbt_accessible(NodeInterface $node, ?AccountInterface $account = NULL): bool {
+  if (!$account) {
+    $account = \Drupal::currentUser();
+  }
+  if (_alepesihab_repo_is_admin($account)) {
+    return TRUE;
+  }
+  if (!$node->hasField('field_pbt') || $node->get('field_pbt')->isEmpty()) {
+    return TRUE;
+  }
+  $uid = (int) $account->id();
+  if ($uid === 0) {
+    return FALSE;
+  }
+  $accessible_tids = _alepesihab_repo_get_user_accessible_superintendencias_tids($uid);
+  if (empty($accessible_tids)) {
+    return FALSE;
+  }
+  foreach ($node->get('field_pbt')->getValue() as $item) {
+    if (!empty($item['target_id']) && in_array((int) $item['target_id'], $accessible_tids, TRUE)) {
+      return TRUE;
+    }
+  }
+  return FALSE;
+}
+
+/**
+ * Implements hook_node_access_records_alter().
+ *
+ * Ensures that nodes tagged with field_pbt are NEVER left public.
+ */
+function alepesihab_repo_node_access_records_alter(array &$grants, NodeInterface $node): void {
+  if ($node->hasField('field_pbt') && !$node->get('field_pbt')->isEmpty()) {
+    $has_pbt_grant = FALSE;
+    foreach ($grants as $grant) {
+      if ($grant['realm'] === 'permissions_by_term') {
+        $has_pbt_grant = TRUE;
+        break;
+      }
+    }
+    if (!$has_pbt_grant) {
+      $grants = array_filter($grants, fn($g) => $g['realm'] !== 'all');
+      $grants[] = [
+        'realm' => 'permissions_by_term',
+        'gid' => (int) $node->id(),
+        'grant_view' => 1,
+        'grant_update' => 0,
+        'grant_delete' => 0,
+        'nid' => (int) $node->id(),
+      ];
+    }
+  }
+}
+
+/**
+ * Implements hook_node_grants_alter().
+ *
+ * Ensures user grants dynamically include all nodes accessible through taxonomy hierarchy.
+ * Administrators are granted access to all nodes managed by permissions_by_term.
+ */
+function alepesihab_repo_node_grants_alter(array &$grants, AccountInterface $account, string $op): void {
+  if ($op !== 'view') {
+    return;
+  }
+
+  if (_alepesihab_repo_is_admin($account)) {
+    $query = \Drupal::database()->select('node__field_pbt', 'pbt');
+    $query->fields('pbt', ['entity_id']);
+    $query->condition('pbt.deleted', 0);
+    $nids = $query->distinct()->execute()->fetchCol();
+
+    if (!empty($nids)) {
+      if (!isset($grants['permissions_by_term'])) {
+        $grants['permissions_by_term'] = [];
+      }
+      foreach ($nids as $nid) {
+        $grants['permissions_by_term'][] = (int) $nid;
+      }
+      $grants['permissions_by_term'] = array_values(array_unique($grants['permissions_by_term']));
+    }
+    return;
+  }
+
+  $uid = (int) $account->id();
+  if ($uid === 0) {
+    return;
+  }
+
+  $accessible_tids = _alepesihab_repo_get_user_accessible_superintendencias_tids($uid);
+  if (empty($accessible_tids)) {
+    return;
+  }
+
+  $query = \Drupal::database()->select('node__field_pbt', 'pbt');
+  $query->fields('pbt', ['entity_id']);
+  $query->condition('pbt.field_pbt_target_id', $accessible_tids, 'IN');
+  $query->condition('pbt.deleted', 0);
+  $nids = $query->distinct()->execute()->fetchCol();
+
+  if (!empty($nids)) {
+    if (!isset($grants['permissions_by_term'])) {
+      $grants['permissions_by_term'] = [];
+    }
+    foreach ($nids as $nid) {
+      $grants['permissions_by_term'][] = (int) $nid;
+    }
+    $grants['permissions_by_term'] = array_values(array_unique($grants['permissions_by_term']));
+  }
+}
+
+/**
+ * Implements hook_node_access().
+ */
+function alepesihab_repo_node_access(NodeInterface $node, string $op, AccountInterface $account): AccessResultInterface {
+  if ($op !== 'view') {
+    return AccessResult::neutral();
+  }
+
+  if (_alepesihab_repo_is_admin($account)) {
+    return AccessResult::allowed()->cachePerPermissions();
+  }
+
+  if (!$node->hasField('field_pbt') || $node->get('field_pbt')->isEmpty()) {
+    return AccessResult::neutral();
+  }
+
+  if ($account->isAnonymous()) {
+    return AccessResult::forbidden()->addCacheContexts(['user']);
+  }
+
+  if (_alepesihab_repo_is_node_pbt_accessible($node, $account)) {
+    return AccessResult::allowed()->addCacheContexts(['user'])->cachePerPermissions();
+  }
+
+  return AccessResult::forbidden()->addCacheContexts(['user'])->cachePerPermissions();
+}
+
+/**
+ * Implements hook_ENTITY_TYPE_access() for taxonomy_term.
+ *
+ * Future taxonomy in 'superintendencias' is viewable by admin and higher taxonomy.
+ */
+function alepesihab_repo_taxonomy_term_access(TermInterface $term, string $op, AccountInterface $account): AccessResultInterface {
+  if ($op !== 'view') {
+    return AccessResult::neutral();
+  }
+
+  if ($term->bundle() !== 'superintendencias') {
+    return AccessResult::neutral();
+  }
+
+  if (_alepesihab_repo_is_admin($account)) {
+    return AccessResult::allowed()->cachePerPermissions();
+  }
+
+  if ($account->isAnonymous()) {
+    return AccessResult::forbidden()->addCacheContexts(['user']);
+  }
+
+  if (_alepesihab_repo_is_term_accessible((int) $term->id(), $account)) {
+    return AccessResult::allowed()->addCacheContexts(['user'])->cachePerPermissions();
+  }
+
+  return AccessResult::forbidden()->addCacheContexts(['user'])->cachePerPermissions();
+}
+
+/**
+ * Implements hook_options_list_alter().
+ *
+ * Ensures admin users always have all taxonomy options regardless of PBT.
+ * Non-admins see their assigned terms and all subordinate terms.
+ */
+function alepesihab_repo_options_list_alter(array &$options, array $context): void {
+  $field_def = $context['fieldDefinition'] ?? NULL;
+  if ($field_def && $field_def->getFieldStorageDefinition()->getSetting('target_type') === 'taxonomy_term') {
+    $handler_settings = $field_def->getSetting('handler_settings') ?? [];
+    $target_bundles = $handler_settings['target_bundles'] ?? [];
+    if (in_array('superintendencias', $target_bundles, TRUE)) {
+      $account = \Drupal::currentUser();
+      $term_storage = \Drupal::entityTypeManager()->getStorage('taxonomy_term');
+      if (_alepesihab_repo_is_admin($account)) {
+        $terms = $term_storage->loadByProperties(['vid' => 'superintendencias']);
+        foreach ($terms as $term) {
+          $options[$term->id()] = $term->label();
+        }
+      }
+      else {
+        $accessible_tids = _alepesihab_repo_get_user_accessible_superintendencias_tids((int) $account->id());
+        $filtered = [];
+        foreach ($accessible_tids as $tid) {
+          $term = $term_storage->load($tid);
+          if ($term) {
+            $filtered[$tid] = $term->label();
+          }
+        }
+        $options = $filtered;
+      }
+    }
+  }
+}
+
+
 
 
 

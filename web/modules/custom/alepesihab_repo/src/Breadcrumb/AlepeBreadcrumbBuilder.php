@@ -36,7 +36,7 @@ class AlepeBreadcrumbBuilder implements BreadcrumbBuilderInterface {
       $node = $route_match->getParameter('node');
       if ($node instanceof NodeInterface) {
         $bundle = $node->bundle();
-        return $bundle === 'it' || $bundle === 'pop';
+        return in_array($bundle, ['it', 'pop', 'dp'], TRUE);
       }
     }
 
@@ -52,7 +52,7 @@ class AlepeBreadcrumbBuilder implements BreadcrumbBuilderInterface {
 
   public function build(RouteMatchInterface $route_match): Breadcrumb {
     $breadcrumb = new Breadcrumb();
-    $breadcrumb->addCacheContexts(['route', 'url.path']);
+    $breadcrumb->addCacheContexts(['route', 'url.path', 'user.node_grants:view']);
 
     $breadcrumb->addLink(Link::fromTextAndUrl('Início', Url::fromRoute('<front>')));
 
@@ -80,10 +80,19 @@ class AlepeBreadcrumbBuilder implements BreadcrumbBuilderInterface {
       if ($node instanceof NodeInterface) {
         $term = NULL;
 
-        if ($node->bundle() === 'it' && $node->hasField('field_taxonomia') && !$node->get('field_taxonomia')->isEmpty()) {
+        if ($node->hasField('field_taxonomia') && !$node->get('field_taxonomia')->isEmpty()) {
           $term = $node->get('field_taxonomia')->entity;
         }
-        elseif ($node->bundle() === 'pop' && $node->hasField('field_its_relevantes') && !$node->get('field_its_relevantes')->isEmpty()) {
+        elseif ($node->bundle() === 'it' && $node->hasField('field_pop_link') && !$node->get('field_pop_link')->isEmpty()) {
+          foreach ($node->get('field_pop_link') as $item) {
+            $parent_dp = $item->entity;
+            if ($parent_dp instanceof NodeInterface && $parent_dp->hasField('field_taxonomia') && !$parent_dp->get('field_taxonomia')->isEmpty()) {
+              $term = $parent_dp->get('field_taxonomia')->entity;
+              break;
+            }
+          }
+        }
+        elseif (in_array($node->bundle(), ['pop', 'dp'], TRUE) && $node->hasField('field_its_relevantes') && !$node->get('field_its_relevantes')->isEmpty()) {
           $it_node = $node->get('field_its_relevantes')->entity;
           if ($it_node instanceof NodeInterface && $it_node->hasField('field_taxonomia') && !$it_node->get('field_taxonomia')->isEmpty()) {
             $term = $it_node->get('field_taxonomia')->entity;

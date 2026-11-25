@@ -16,3 +16,16 @@ services:
       - '@pathauto.alias_cleaner'
     tags:
       - { name: breadcrumb_builder, priority: 1100 }
+
+  alepesihab_repo.access_check:
+    class: Drupal\alepesihab_repo\Service\AlepeAccessCheck
+    decorates: permissions_by_term.access_check
+    arguments:
+      - '@alepesihab_repo.access_check.inner'
+      - '@database'
+      - '@event_dispatcher'
+      - '@entity_field.manager'
+      - '@language_manager'
+      - '@current_user'
+      - '@config.factory'
+      - '@entity_type.manager'

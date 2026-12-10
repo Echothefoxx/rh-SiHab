@@ -69,6 +69,45 @@ function _alepesihab_repo_is_admin(?AccountInterface $account = NULL): bool {
 }
 
 /**
+ * Checks if the account is allowed to publish or unpublish content.
+ */
+function _alepesihab_repo_can_publish(?AccountInterface $account = NULL): bool {
+  if (!$account) {
+    $account = \Drupal::currentUser();
+  }
+  return _alepesihab_repo_is_admin($account)
+    || $account->hasPermission('administer node published status')
+    || $account->hasPermission('administer nodes');
+}
+
+/**
+ * Checks if the account may view unpublished content across authors.
+ */
+function _alepesihab_repo_can_view_any_unpublished(?AccountInterface $account = NULL): bool {
+  if (!$account) {
+    $account = \Drupal::currentUser();
+  }
+  return _alepesihab_repo_is_admin($account)
+    || $account->hasRole('editor')
+    || $account->hasRole('publicador')
+    || $account->hasRole('content_editor');
+}
+
+/**
+ * Tracks whether node saves are occurring during internal reference syncing.
+ */
+function _alepesihab_repo_internal_sync(?bool $enter = NULL): bool {
+  static $depth = 0;
+  if ($enter === TRUE) {
+    $depth++;
+  }
+  elseif ($enter === FALSE && $depth > 0) {
+    $depth--;
+  }
+  return $depth > 0;
+}
+
+/**
  * Returns taxonomy terms from 'programas' that have accessible published nodes.
  *
  * For administrators, returns all terms in 'programas' regardless of PBT restrictions.
@@ -198,7 +237,23 @@ function alepesihab_repo_preprocess_node(&$variables) {
   }
 }
 
+/**
+ * Implements hook_node_create().
+ */
+function alepesihab_repo_node_create(NodeInterface $node): void {
+  if (!_alepesihab_repo_can_publish()) {
+    $node->setUnpublished();
+  }
+}
+
 function alepesihab_repo_node_presave(NodeInterface $node) {
+  if (!_alepesihab_repo_internal_sync() && !_alepesihab_repo_can_publish()) {
+    if (!$node->isNew() && isset($node->original) && $node->original instanceof NodeInterface && $node->original->isPublished()) {
+      \Drupal::messenger()->addWarning('Este conteúdo foi salvo como não publicado e aguarda publicação por um publicador ou administrador.');
+    }
+    $node->setUnpublished();
+  }
+
   $bundle = $node->bundle();
   if (in_array($bundle, ['dp', 'pop', 'it'], TRUE)) {
     _alepesihab_repo_sync_header_fields($node);
@@ -278,8 +333,14 @@ function alepesihab_repo_node_delete(NodeInterface $node) {
           }
         }
         if ($changed) {
-          $target_node->set($target_field, $new_values);
-          $target_node->save();
+          _alepesihab_repo_internal_sync(TRUE);
+          try {
+            $target_node->set($target_field, $new_values);
+            $target_node->save();
+          }
+          finally {
+            _alepesihab_repo_internal_sync(FALSE);
+          }
         }
       }
     }
@@ -311,6 +372,7 @@ function _alepesihab_repo_sync_node_references(NodeInterface $node) {
     return;
   }
   $syncing[$nid] = TRUE;
+  _alepesihab_repo_internal_sync(TRUE);
 
   try {
     $current_ids = [];
@@ -394,6 +456,7 @@ function _alepesihab_repo_sync_node_references(NodeInterface $node) {
     }
   }
   finally {
+    _alepesihab_repo_internal_sync(FALSE);
     unset($syncing[$nid]);
   }
 }
@@ -819,6 +882,13 @@ function alepesihab_repo_form_node_form_alter(array &$form, FormStateInterface $
       $form['#attached']['library'][] = 'alepesihab_repo/pop_template';
     }
   }
+
+  if (!_alepesihab_repo_can_publish() && isset($form['status'])) {
+    $form['status']['#access'] = FALSE;
+    if (isset($form['status']['widget']['value'])) {
+      $form['status']['widget']['value']['#default_value'] = FALSE;
+    }
+  }
 }
 
 /**
@@ -969,6 +1039,47 @@ function _alepesihab_repo_is_node_pbt_accessible(NodeInterface $node, ?AccountIn
  * Ensures that nodes tagged with field_pbt are NEVER left public.
  */
 function alepesihab_repo_node_access_records_alter(array &$grants, NodeInterface $node): void {
+  if (!$node->isPublished()) {
+    foreach ($grants as &$grant) {
+      $grant['grant_view'] = 0;
+    }
+    unset($grant);
+
+    $owner_id = (int) $node->getOwnerId();
+    if ($owner_id > 0) {
+      $grants[] = [
+        'realm' => 'alepesihab_unpublished_author',
+        'gid' => $owner_id,
+        'grant_view' => 1,
+        'grant_update' => 0,
+        'grant_delete' => 0,
+        'nid' => (int) $node->id(),
+      ];
+    }
+
+    if ($node->hasField('field_pbt') && !$node->get('field_pbt')->isEmpty()) {
+      $grants[] = [
+        'realm' => 'alepesihab_unpublished_pbt',
+        'gid' => (int) $node->id(),
+        'grant_view' => 1,
+        'grant_update' => 0,
+        'grant_delete' => 0,
+        'nid' => (int) $node->id(),
+      ];
+    }
+    else {
+      $grants[] = [
+        'realm' => 'alepesihab_unpublished_editorial',
+        'gid' => 1,
+        'grant_view' => 1,
+        'grant_update' => 0,
+        'grant_delete' => 0,
+        'nid' => (int) $node->id(),
+      ];
+    }
+    return;
+  }
+
   if ($node->hasField('field_pbt') && !$node->get('field_pbt')->isEmpty()) {
     $has_pbt_grant = FALSE;
     foreach ($grants as $grant) {
@@ -1002,6 +1113,15 @@ function alepesihab_repo_node_grants_alter(array &$grants, AccountInterface $acc
     return;
   }
 
+  if ($account->isAuthenticated() && $account->hasPermission('view own unpublished content')) {
+    $grants['alepesihab_unpublished_author'][] = (int) $account->id();
+  }
+
+  $can_view_any_unpublished = _alepesihab_repo_can_view_any_unpublished($account);
+  if ($can_view_any_unpublished) {
+    $grants['alepesihab_unpublished_editorial'][] = 1;
+  }
+
   if (_alepesihab_repo_is_admin($account)) {
     $query = \Drupal::database()->select('node__field_pbt', 'pbt');
     $query->fields('pbt', ['entity_id']);
@@ -1012,10 +1132,15 @@ function alepesihab_repo_node_grants_alter(array &$grants, AccountInterface $acc
       if (!isset($grants['permissions_by_term'])) {
         $grants['permissions_by_term'] = [];
       }
+      if (!isset($grants['alepesihab_unpublished_pbt'])) {
+        $grants['alepesihab_unpublished_pbt'] = [];
+      }
       foreach ($nids as $nid) {
         $grants['permissions_by_term'][] = (int) $nid;
+        $grants['alepesihab_unpublished_pbt'][] = (int) $nid;
       }
       $grants['permissions_by_term'] = array_values(array_unique($grants['permissions_by_term']));
+      $grants['alepesihab_unpublished_pbt'] = array_values(array_unique($grants['alepesihab_unpublished_pbt']));
     }
     return;
   }
@@ -1040,10 +1165,19 @@ function alepesihab_repo_node_grants_alter(array &$grants, AccountInterface $acc
     if (!isset($grants['permissions_by_term'])) {
       $grants['permissions_by_term'] = [];
     }
+    if ($can_view_any_unpublished && !isset($grants['alepesihab_unpublished_pbt'])) {
+      $grants['alepesihab_unpublished_pbt'] = [];
+    }
     foreach ($nids as $nid) {
       $grants['permissions_by_term'][] = (int) $nid;
+      if ($can_view_any_unpublished) {
+        $grants['alepesihab_unpublished_pbt'][] = (int) $nid;
+      }
     }
     $grants['permissions_by_term'] = array_values(array_unique($grants['permissions_by_term']));
+    if ($can_view_any_unpublished) {
+      $grants['alepesihab_unpublished_pbt'] = array_values(array_unique($grants['alepesihab_unpublished_pbt']));
+    }
   }
 }
 
@@ -1051,12 +1185,38 @@ function alepesihab_repo_node_grants_alter(array &$grants, AccountInterface $acc
  * Implements hook_node_access().
  */
 function alepesihab_repo_node_access(NodeInterface $node, string $op, AccountInterface $account): AccessResultInterface {
+  if ($op === 'update') {
+    if (
+      !_alepesihab_repo_is_admin($account)
+      && $account->hasRole('editor')
+      && !$account->hasRole('content_editor')
+      && !$account->hasPermission('edit own ' . $node->bundle() . ' content')
+      && (int) $node->getOwnerId() === (int) $account->id()
+    ) {
+      return AccessResult::forbidden('Usuários com perfil Editor não podem editar o próprio conteúdo.')
+        ->addCacheableDependency($node)
+        ->addCacheContexts(['user'])
+        ->cachePerPermissions();
+    }
+    return AccessResult::neutral();
+  }
+
   if ($op !== 'view') {
     return AccessResult::neutral();
   }
 
   if (_alepesihab_repo_is_admin($account)) {
     return AccessResult::allowed()->cachePerPermissions();
+  }
+
+  if (!$node->isPublished()) {
+    if ($node->hasField('field_pbt') && !$node->get('field_pbt')->isEmpty() && !_alepesihab_repo_is_node_pbt_accessible($node, $account)) {
+      return AccessResult::forbidden()->addCacheableDependency($node)->addCacheContexts(['user'])->cachePerPermissions();
+    }
+    if (_alepesihab_repo_can_view_any_unpublished($account)) {
+      return AccessResult::allowed()->addCacheableDependency($node)->addCacheContexts(['user', 'user.roles'])->cachePerPermissions();
+    }
+    return AccessResult::neutral()->addCacheableDependency($node);
   }
 
   if (!$node->hasField('field_pbt') || $node->get('field_pbt')->isEmpty()) {

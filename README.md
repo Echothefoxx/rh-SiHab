@@ -16,19 +16,37 @@ Sistema de habilitação de pessoal da Assembleia Legislativa de Pernambuco. Pro
 Por padrão, a aplicação possui 3 acessos:
 
 - admin (senha: 1234)
-- contMan (senha: contMan)
+- redacao (senha: redacao)
+- escritor (senha: write)
+- editor (senha: editor)
+- publicador (senha: publicador)
 - user (senha: user)
 
-**admin**
-Auto-Explicativo. Gerencia toda a aplicação, acesso irrestrito
+---
 
+**Admin**
+
+Gerencia toda a aplicação, acesso irrestrito.
+ 
 *Somente o admin pode criar outros usuários*
 
-**contMan**
+**Redação**
+
 Gerencia o conteúdo do site, podendo criar, editar, e apagar qualquer IT e POP do site.
 
-**user**
+**Escritor**
+
+Somente escreve conteúdo. Não pode publicar conteúdo.
+
+
+**Editor**
+
+Somente edita conteúdo alheio. Não pode escrever nem publicar conteúdo.
+
+**Publicador**
+
+Somente publica conteúdo alheio. Não pode escrever conteúdo.
+
+**User**
+
 Pode acessar os conteúdos do site. Sem login, o usuário não pode acessar o site.
-
-
-

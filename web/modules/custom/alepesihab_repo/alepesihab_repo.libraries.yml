@@ -3,6 +3,7 @@ global_styles:
   css:
     theme:
       css/global-width.css: {}
+      css/pop-template.css: {}
   js:
     js/back-button.js: {}
   dependencies:
@@ -14,3 +15,14 @@ repo_cards:
   css:
     theme:
       css/repo-cards.css: {}
+
+pop_template:
+  version: 1.0
+  css:
+    theme:
+      css/pop-template.css: {}
+  js:
+    js/pop-template.js: {}
+  dependencies:
+    - core/drupal
+

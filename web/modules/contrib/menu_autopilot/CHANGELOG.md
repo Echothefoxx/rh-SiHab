@@ -6,6 +6,76 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.5.2] - 2026-11-06
+
+### Changed
+- Existing-children policy lives on `NavStatusReporter`. Parent-link option and title helpers live only on `MenuLinkAutopilotForm`. The leftover `.module` wrappers from the 1.5.1 peel are gone. Form API hook, builder, and validate names are unchanged.
+- `NavStatusReporter::getData()` reads the `menu_autopilot` map field itself. The leftover `_menu_autopilot_link_data()` wrapper is gone. Empty-field and non-array maps still return `[]`.
+
+### Tests
+- `CoreVersionRequirementTest` reads the module `composer.json` from the drupal.org project mount when the checkout is also the Composer project root. The 1.5.0 and 1.5.1 drupal.org pipelines read the expanded project file, which has no `require.drupal/core`, and failed with a null constraint.
+
+## [1.5.1] - 2026-10-29
+
+### Changed
+- Form-alter, install-backfill, and operator-copy kernel tests live in
+  `MenuAutopilotFormAndInstallTest`. `NavSyncManagerTest` is the sync
+  engine again. Behavior is unchanged.
+- Kernel tests that share the solution-type / Platform-term fixture
+  (`NavSyncManagerTest`, `NavStatusReporterTest`,
+  `MenuAutopilotFormAndInstallTest`) use
+  `MenuAutopilotKernelFixtureTrait`. Behavior is unchanged.
+- Use independent changelog fragments for pull requests and the shared validator for lossless release preparation.
+- Parent-link form alter, validate, builders, and option helpers live in `MenuLinkAutopilotForm`. `menu_autopilot.module` keeps the hook and Form API wrappers. Behavior is unchanged.
+
+## [1.5.0] - 2026-10-23
+
+### Changed
+- Declared Drupal 12 compatibility (`^10.6 || ^11.3 || ^12`) on the base
+  module. The 10.6 and 11.3 floors are unchanged. The optional
+  `menu_autopilot_mcp` submodule stays on `^10.6 || ^11.3` because Tool
+  API declares `^10.5 || ^11`.
+  ([#3617292](https://www.drupal.org/project/menu_autopilot/issues/3617292))
+- Link-info MCP reads (`getData()`, `isManaged()`, `getSource()`,
+  `isUnavailableTermSource()`) go through `NavStatusReporter` only.
+  The reporter inlines `menu_link_content` storage so the always-true
+  `instanceof` guards can go. Tool responses and sync behavior are
+  unchanged.
+
+## [1.4.11] - 2026-10-19
+
+### Changed
+- Read helpers (`managedMenus()`, `getSource()`, `existingChildrenPolicy()`,
+  `preservesEditorOrder()`, `disabledManagedChildren()`) live only on
+  `NavStatusReporter`. Callers read that service. The sync manager no
+  longer wraps them. Sync behavior is unchanged.
+
+## [1.4.10] - 2026-10-15
+
+### Changed
+- **1.4.9 changed the NavSyncManager constructor** and moved
+  `parentStatus()` to `NavStatusReporter`. Sites that only ran
+  `drush updb` after 1.4.9 can TypeError: the container still
+  constructs the manager without the reporter. This release also
+  drops `@config.factory` from the manager (those reads live on
+  the reporter). Run `drush updb`, or rebuild caches, after
+  updating the code. An empty post-update
+  (`menu_autopilot_post_update_status_reporter`) rebuilds the
+  container.
+
+## [1.4.9] - 2026-10-14
+
+### Fixed
+- **New child links are created in the node's language.** Setting the
+  langcode after `create()` left translation context on the English
+  default. Translatability is probed first, and the link is created once
+  with that language.
+
+### Changed
+- `NavSyncManager::normalizeNodeUris()` reports each rewrite as `from`
+  and `to`. Drush still prints `old → new`. Sync behavior is otherwise
+  unchanged.
+
 ## [1.4.8] - 2026-10-07
 
 ### Fixed

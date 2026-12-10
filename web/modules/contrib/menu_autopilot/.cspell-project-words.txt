@@ -11,8 +11,9 @@ normalisation
 normalise
 normalised
 normalising
-recognise
 reparent
 reparented
 reparenting
 reparents
+updb
+viejo

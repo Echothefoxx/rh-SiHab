@@ -6,6 +6,8 @@ namespace Drupal\menu_autopilot_mcp\Plugin\tool\Tool;
 
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\StringTranslation\TranslatableMarkup;
+use Drupal\menu_autopilot\NavStatusReporter;
+use Drupal\menu_autopilot\NavSyncManager;
 use Drupal\menu_link_content\MenuLinkContentInterface;
 use Drupal\tool\Attribute\Tool;
 use Drupal\tool\Tool\ToolOperation;
@@ -52,11 +54,23 @@ final class NormalizeUrisTool extends MenuAutopilotToolBase {
   protected EntityTypeManagerInterface $entityTypeManager;
 
   /**
+   * Sync manager.
+   */
+  protected NavSyncManager $syncManager;
+
+  /**
+   * Status reporter.
+   */
+  protected NavStatusReporter $statusReporter;
+
+  /**
    * {@inheritdoc}
    */
   public static function create(ContainerInterface $container, array $configuration, $plugin_id, $plugin_definition) {
     $instance = parent::create($container, $configuration, $plugin_id, $plugin_definition);
     $instance->entityTypeManager = $container->get('entity_type.manager');
+    $instance->syncManager = $container->get('menu_autopilot.sync_manager');
+    $instance->statusReporter = $container->get('menu_autopilot.status_reporter');
     return $instance;
   }
 
@@ -98,8 +112,10 @@ final class NormalizeUrisTool extends MenuAutopilotToolBase {
     $storage = $this->entityTypeManager->getStorage('menu_link_content');
     $changes = [];
     $applied_total = 0;
-    foreach ($changed as $id => $description) {
-      $to = $this->canonicalTarget((string) $description);
+    foreach ($changed as $id => $rewrite) {
+      // The manager always writes entity:node/<nid>. Keep the same check the
+      // arrow parser used, so a malformed rewrite is reported as not applied.
+      $to = preg_match('#^entity:node/\d+$#D', $rewrite['to']) ? $rewrite['to'] : NULL;
       // The manager reports what it saved. Read the live link back: another
       // module can turn the save into a pending revision.
       $stored = $storage->loadUnchanged($id);
@@ -143,7 +159,7 @@ final class NormalizeUrisTool extends MenuAutopilotToolBase {
     if (!is_array($value) || $value === [] || count($value) > self::MAX_MENUS) {
       throw new \InvalidArgumentException('Invalid menu list.');
     }
-    $managed = $this->syncManager->managedMenus();
+    $managed = $this->statusReporter->managedMenus();
     $menus = [];
     foreach ($value as $name) {
       if (!is_string($name) || !preg_match('/^[a-z0-9_-]{1,32}$/D', $name) || !in_array($name, $managed, TRUE)) {
@@ -152,22 +168,6 @@ final class NormalizeUrisTool extends MenuAutopilotToolBase {
       $menus[$name] = $name;
     }
     return array_values($menus);
-  }
-
-  /**
-   * The canonical URI from a change description, if it is well formed.
-   *
-   * The manager describes a change as "old → new". The old URI is whatever
-   * an editor typed and can carry a query string, so it is not returned. The
-   * new one is always `entity:node/<nid>`.
-   */
-  private function canonicalTarget(string $description): ?string {
-    $position = strrpos($description, ' → ');
-    if ($position === FALSE) {
-      return NULL;
-    }
-    $to = substr($description, $position + strlen(' → '));
-    return preg_match('#^entity:node/\d+$#D', $to) ? $to : NULL;
   }
 
 }

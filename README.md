@@ -13,7 +13,7 @@ Sistema de habilitação de pessoal da Assembleia Legislativa de Pernambuco. Pro
 
 ## Acessos
 
-Por padrão, a aplicação possui 3 acessos:
+Por padrão, a aplicação possui os seguintes acessos:
 
 - admin (senha: 1234)
 - redacao (senha: redacao)

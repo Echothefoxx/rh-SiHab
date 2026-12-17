@@ -90,7 +90,21 @@ function _alepesihab_repo_can_view_any_unpublished(?AccountInterface $account = 
   return _alepesihab_repo_is_admin($account)
     || $account->hasRole('editor')
     || $account->hasRole('publicador')
+    || $account->hasRole('escritor')
     || $account->hasRole('content_editor');
+}
+
+/**
+ * Checks if the account may view all content regardless of PBT restrictions.
+ */
+function _alepesihab_repo_can_view_all_content(?AccountInterface $account = NULL): bool {
+  if (!$account) {
+    $account = \Drupal::currentUser();
+  }
+  return _alepesihab_repo_is_admin($account)
+    || $account->hasRole('editor')
+    || $account->hasRole('publicador')
+    || $account->hasRole('escritor');
 }
 
 /**
@@ -937,7 +951,7 @@ function _alepesihab_repo_get_user_accessible_superintendencias_tids(int $uid): 
 
   $term_storage = \Drupal::entityTypeManager()->getStorage('taxonomy_term');
 
-  if (_alepesihab_repo_is_admin($user)) {
+  if (_alepesihab_repo_can_view_all_content($user)) {
     $all_tids = $term_storage->getQuery()
       ->accessCheck(FALSE)
       ->condition('vid', 'superintendencias')
@@ -993,7 +1007,7 @@ function _alepesihab_repo_is_term_accessible(int $tid, ?AccountInterface $accoun
   if (!$account) {
     $account = \Drupal::currentUser();
   }
-  if (_alepesihab_repo_is_admin($account)) {
+  if (_alepesihab_repo_can_view_all_content($account)) {
     return TRUE;
   }
   $uid = (int) $account->id();
@@ -1011,7 +1025,7 @@ function _alepesihab_repo_is_node_pbt_accessible(NodeInterface $node, ?AccountIn
   if (!$account) {
     $account = \Drupal::currentUser();
   }
-  if (_alepesihab_repo_is_admin($account)) {
+  if (_alepesihab_repo_can_view_all_content($account)) {
     return TRUE;
   }
   if (!$node->hasField('field_pbt') || $node->get('field_pbt')->isEmpty()) {
@@ -1122,7 +1136,7 @@ function alepesihab_repo_node_grants_alter(array &$grants, AccountInterface $acc
     $grants['alepesihab_unpublished_editorial'][] = 1;
   }
 
-  if (_alepesihab_repo_is_admin($account)) {
+  if (_alepesihab_repo_can_view_all_content($account)) {
     $query = \Drupal::database()->select('node__field_pbt', 'pbt');
     $query->fields('pbt', ['entity_id']);
     $query->condition('pbt.deleted', 0);
@@ -1277,7 +1291,7 @@ function alepesihab_repo_options_list_alter(array &$options, array $context): vo
     if (in_array('superintendencias', $target_bundles, TRUE)) {
       $account = \Drupal::currentUser();
       $term_storage = \Drupal::entityTypeManager()->getStorage('taxonomy_term');
-      if (_alepesihab_repo_is_admin($account)) {
+      if (_alepesihab_repo_can_view_all_content($account)) {
         $terms = $term_storage->loadByProperties(['vid' => 'superintendencias']);
         foreach ($terms as $term) {
           $options[$term->id()] = $term->label();

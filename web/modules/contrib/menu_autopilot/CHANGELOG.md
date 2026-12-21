@@ -6,6 +6,38 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.5.6] - 2026-12-18
+
+### Docs
+- Drop leftover reporter peel comments. Sync behavior is unchanged.
+
+### Tests
+- The Drupal 11.3 CI leg turns Composer advisory blocking off so 11.3.23, the last release of that minor, can install. Supported minors still block advisories. The MCP Sentinel pin stays ^2.22 on that leg.
+
+## [1.5.5] - 2026-12-17
+
+### Changed
+- The normalize-URIs MCP input is a Tool API list definition because Tool API 1.0.0-rc1 dropped InputDefinition `$multiple`. CI comments treat GitLab previous-minor as 11.4 and name rc1 as the Drupal 12 matrix blocker. The 10.6 and 11.3 floors stay claimed.
+
+### Fixed
+- The settings form uses `managedMenus()` for its checkboxes. A missing `managed_menus` key still shows `main` (the install default) instead of empty boxes that would write `[]` on save. An explicit empty list still means no menus.
+
+## [1.5.4] - 2026-12-10
+
+### Changed
+- Source membership lives on `NavSourceResolver::matches()`. The sync manager asks whether a node belongs; it no longer copies the type, term, bundle, and manual rules. Unpublished nodes still match. Limit still applies only to `resolve()`.
+
+### Docs
+- CI comments describe Drupal 12.0.0 as GA. The GitHub matrix names Tool API, not MCP Sentinel, as the Drupal 12 blocker.
+
+## [1.5.3] - 2026-12-07
+
+### Changed
+- Child sort keys share one allow-list on `NavStatusReporter`. An unknown site default or parent-link sort is stored and honored as Title (A→Z). The settings screen reads those labels from the reporter instead of constructing the parent-link form.
+
+### Docs
+- Composer `support.issues` and the README source section now point at the Drupal.org issue queue for module bugs. Pull requests stay on GitHub.
+
 ## [1.5.2] - 2026-11-06
 
 ### Changed

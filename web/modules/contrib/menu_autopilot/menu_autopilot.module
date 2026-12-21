@@ -15,7 +15,8 @@
  * internal `menu_autopilot` map base field on menu_link_content (see
  * menu_autopilot.install). A boolean `menu_autopilot_dynamic` marker indexes
  * parents with a non-none source so discovery does not hydrate every link.
- * The heavy lifting lives in NavSourceResolver and NavSyncManager.
+ * Status reads go through NavStatusReporter. The heavy lifting lives in
+ * NavSourceResolver and NavSyncManager.
  */
 
 use Drupal\Core\Access\AccessResult;
@@ -118,7 +119,7 @@ function menu_autopilot_entity_field_access(string $operation, FieldDefinitionIn
  * @return \Drupal\Core\Field\BaseFieldDefinition
  *   The field definition.
  */
-function _menu_autopilot_base_field() {
+function _menu_autopilot_base_field(): BaseFieldDefinition {
   return BaseFieldDefinition::create('map')
     ->setLabel(t('Menu Autopilot'))
     ->setDescription(t('Dynamic-children source descriptor (on parents) and managed-child metadata (on generated links).'))
@@ -136,7 +137,7 @@ function _menu_autopilot_base_field() {
  * @return \Drupal\Core\Field\BaseFieldDefinition
  *   The field definition.
  */
-function _menu_autopilot_dynamic_field() {
+function _menu_autopilot_dynamic_field(): BaseFieldDefinition {
   return BaseFieldDefinition::create('boolean')
     ->setLabel(t('Menu Autopilot dynamic parent'))
     ->setDescription(t('Queryable flag for parents with a non-none Autopilot source. The map field remains the descriptor.'))
@@ -154,7 +155,7 @@ function menu_autopilot_entity_presave(EntityInterface $entity): void {
     return;
   }
   if ($entity->hasField('menu_autopilot_dynamic')) {
-    // The reporter owns the map read; empty or non-array maps are [].
+    // Empty or non-array maps are [].
     $data = \Drupal::service('menu_autopilot.status_reporter')->getData($entity);
     $dynamic = empty($data['managed']) && (($data['source']['type'] ?? 'none') !== 'none');
     $entity->set('menu_autopilot_dynamic', $dynamic);
@@ -287,7 +288,7 @@ function _menu_autopilot_node_form_after_build(array $form, FormStateInterface $
   if (!$link instanceof MenuLinkContentInterface) {
     return $form;
   }
-  // Owned children hide menu_ui's widget. The reporter owns the map read.
+  // Owned children hide menu_ui's widget.
   $data = \Drupal::service('menu_autopilot.status_reporter')->getData($link);
   if (empty($data['managed'])) {
     return $form;

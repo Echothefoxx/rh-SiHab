@@ -1,10 +1,3 @@
-/**
- * @file
- * POP / DP Template behaviors for edit forms.
- * Enforces uneditable field titles/headers, smooth text editing beside them,
- * and automatically synchronizes linked ITs and external links into Section 7.
- */
-
 (function (Drupal) {
   'use strict';
 
@@ -34,11 +27,9 @@
   function protectElements(root) {
     if (!root) return;
 
-    // 0. Remove signature / approval box from bottom
     const approvalBoxes = root.querySelectorAll('.pop-approval-box');
     approvalBoxes.forEach((box) => box.remove());
 
-    // 1. Header title cell: ensure header text matches document type and is uneditable
     const titleCells = root.querySelectorAll('.pop-header-title-cell');
     titleCells.forEach((cell) => {
       cell.setAttribute('contenteditable', 'false');
@@ -64,7 +55,6 @@
       }
     });
 
-    // 2. Logo cell
     const logoCells = root.querySelectorAll('.pop-header-logo-cell');
     logoCells.forEach((cell) => {
       cell.setAttribute('contenteditable', 'false');
@@ -73,7 +63,6 @@
       cell.style.webkitUserSelect = 'none';
     });
 
-    // 3. Section box headers
     const boxHeaders = root.querySelectorAll('.pop-box-header');
     boxHeaders.forEach((header) => {
       header.setAttribute('contenteditable', 'false');
@@ -82,7 +71,6 @@
       header.style.webkitUserSelect = 'none';
     });
 
-    // 4. Table headers
     const ths = root.querySelectorAll('.pop-version-table th, .pop-approval-table th');
     ths.forEach((th) => {
       th.setAttribute('contenteditable', 'false');
@@ -91,7 +79,6 @@
       th.style.webkitUserSelect = 'none';
     });
 
-    // 5. Field labels in subject, meta, and approval cells (e.g. "TÍTULO:", "CÓDIGO:", etc.)
     const labels = root.querySelectorAll(
       '.pop-header-subject-cell strong, .pop-header-meta-cell strong, .pop-approval-table strong, .pop-field-label'
     );
@@ -103,7 +90,6 @@
       label.style.webkitUserSelect = 'none';
       label.style.cursor = 'default';
 
-      // Ensure there is editable content directly after the label
       let next = label.nextSibling;
       if (!next) {
         const textNode = document.createTextNode(' ');
@@ -111,7 +97,6 @@
       }
     });
 
-    // 6. Section box contents: ensure each has at least an editable block element
     const contentBoxes = root.querySelectorAll('.pop-box-content');
     contentBoxes.forEach((box) => {
       if (box.children.length === 0) {
@@ -125,7 +110,6 @@
   function syncHeader(root) {
     if (!root) return;
 
-    // 1. TÍTULO: sync from title input
     const titleInput = document.querySelector('input[name="title[0][value]"]');
     if (titleInput) {
       const titleVal = titleInput.value.trim();
@@ -141,7 +125,6 @@
       }
     }
 
-    // 2. DATA DE EMISSÃO: sync from created date input or current date
     const dateInput = document.querySelector('input[name="created[0][value][date]"]');
     let dateVal = '';
     if (dateInput && dateInput.value) {
@@ -163,7 +146,7 @@
 
     const metaCells = root.querySelectorAll('.pop-header-meta-cell');
     metaCells.forEach((cell) => {
-      // DATA DE EMISSÃO
+
       if (/DATA\s+DE\s+EMISS[ÃA]O/i.test(cell.textContent)) {
         const labelNode = cell.querySelector('.pop-field-label, strong');
         if (labelNode && dateVal) {
@@ -174,7 +157,6 @@
         }
       }
 
-      // CÓDIGO
       if (/C[ÓO]DIGO/i.test(cell.textContent) && !/C[ÓO]D\.\s*POP/i.test(cell.textContent)) {
         const labelNode = cell.querySelector('.pop-field-label, strong');
         if (labelNode) {
@@ -204,7 +186,6 @@
   function syncSection7(root) {
     if (!root) return;
 
-    // Locate Section 7 ("7. Documentos de Referência") header
     const boxHeaders = root.querySelectorAll('.pop-box-header');
     let sec7Header = null;
     boxHeaders.forEach((h) => {
@@ -219,7 +200,6 @@
     const items = [];
     const seenUrls = new Set();
 
-    // 1. Collect ITs from autocomplete inputs
     const itInputs = document.querySelectorAll('input[name*="field_pop_link"], input[name*="field_its_relevantes"]');
     itInputs.forEach((input) => {
       const val = (input.value || '').trim();
@@ -238,7 +218,6 @@
       }
     });
 
-    // 2. Collect external links from link inputs
     const uriInputs = document.querySelectorAll('input[name*="field_links_externos"][name*="[uri]"]');
     uriInputs.forEach((uriInput) => {
       const uri = (uriInput.value || '').trim();
@@ -252,7 +231,6 @@
       }
     });
 
-    // 3. Keep any existing links already present in Section 7
     const existingLinks = contentBox.querySelectorAll('a');
     existingLinks.forEach((a) => {
       const href = a.getAttribute('href');
@@ -352,7 +330,6 @@
       }
     });
 
-    // Remove any nodes after labelNode
     while (labelNode.nextSibling) {
       labelNode.nextSibling.remove();
     }
@@ -398,13 +375,12 @@
             syncItHeader(el);
           }
         } catch (e) {
-          // Ignore
+
         }
       });
     }
   }
 
-  // Checks if text/nodes inside an element (excluding protected elements/labels) are completely empty
   function isElementTextEmpty(el, excludeSelector) {
     if (!el) return true;
     if (el.querySelector && el.querySelector('img, table, iframe, hr, video, audio, input, textarea')) {
@@ -418,14 +394,13 @@
         const text = (clone.textContent || '').replace(/[\s\u00A0\u200B\uFEFF]/g, '');
         return text === '';
       } catch (err) {
-        // Fallback
+
       }
     }
     const text = (el.textContent || '').replace(/[\s\u00A0\u200B\uFEFF]/g, '');
     return text === '';
   }
 
-  // Checks if range is at the visual start of a container element
   function isAtStartOfContainer(container, range) {
     if (!container || !range) return false;
     try {
@@ -441,7 +416,6 @@
     }
   }
 
-  // Checks if range is at the visual end of a container element
   function isAtEndOfContainer(container, range) {
     if (!container || !range) return false;
     try {
@@ -457,7 +431,6 @@
     }
   }
 
-  // Checks if range contains any protected element
   function rangeContainsProtected(range) {
     if (!range) return false;
     if (isProtectedElement(range.startContainer) || isProtectedElement(range.startContainer.parentElement)) {
@@ -472,7 +445,7 @@
         return true;
       }
     } catch (e) {
-      // Ignore
+
     }
     return false;
   }
@@ -490,7 +463,6 @@
     const popTemplate = startEl.closest('.pop-template');
     if (!popTemplate) return false;
 
-    // Non-collapsed selection (highlighted text)
     if (!sel.isCollapsed) {
       if (rangeContainsProtected(range)) {
         return true;
@@ -511,22 +483,17 @@
       return false;
     }
 
-    // Collapsed selection (single cursor):
-
-    // 1. If cursor is directly inside a protected element
     if (isProtectedElement(range.startContainer) || isProtectedElement(range.startContainer.parentElement)) {
       return true;
     }
 
-    // 2. Section Content (.pop-box-content)
     const boxContent = startEl.closest('.pop-box-content');
     if (boxContent) {
-      // If the section content is empty (e.g. <p></p>, <p><br></p>, whitespace)
+
       if (isElementTextEmpty(boxContent)) {
         return true;
       }
 
-      // Find the direct child block inside boxContent
       let block = range.startContainer;
       while (block && block.parentNode !== boxContent) {
         block = block.parentNode;
@@ -537,20 +504,18 @@
           return true;
         }
       } else {
-        // If this is the first block in the section, locking backspace at its start
-        // prevents merging backwards into the section header.
+
         const isFirstBlock = !block.previousElementSibling;
         if (isFirstBlock && isAtStartOfContainer(block, range)) {
           return true;
         }
-        // If the block itself is empty and has no previous sibling element
+
         if (isFirstBlock && isElementTextEmpty(block)) {
           return true;
         }
       }
     }
 
-    // 3. Header Cells with Labels (.pop-header-subject-cell, .pop-header-meta-cell)
     const headerCell = startEl.closest('.pop-header-subject-cell, .pop-header-meta-cell');
     if (headerCell) {
       if (isElementTextEmpty(headerCell, '.pop-field-label, strong')) {
@@ -574,7 +539,6 @@
       }
     }
 
-    // 4. Table Cells (.pop-version-table td, table td inside pop-template)
     const tableCell = startEl.closest('.pop-version-table td, .pop-approval-table td, table td');
     if (tableCell && tableCell.closest('.pop-template')) {
       if (isElementTextEmpty(tableCell)) {
@@ -585,7 +549,6 @@
       }
     }
 
-    // 5. Check if immediate previous sibling is a protected element
     const container = range.startContainer;
     const offset = range.startOffset;
     if (container.nodeType === Node.TEXT_NODE) {
@@ -647,12 +610,10 @@
       return false;
     }
 
-    // 1. Protected element
     if (isProtectedElement(range.startContainer) || isProtectedElement(range.startContainer.parentElement)) {
       return true;
     }
 
-    // 2. Section Content (.pop-box-content)
     const boxContent = startEl.closest('.pop-box-content');
     if (boxContent) {
       if (isElementTextEmpty(boxContent)) {
@@ -674,7 +635,6 @@
       }
     }
 
-    // 3. Header Cells
     const headerCell = startEl.closest('.pop-header-subject-cell, .pop-header-meta-cell');
     if (headerCell) {
       if (isElementTextEmpty(headerCell, '.pop-field-label, strong')) {
@@ -685,7 +645,6 @@
       }
     }
 
-    // 4. Table Cells
     const tableCell = startEl.closest('.pop-version-table td, .pop-approval-table td, table td');
     if (tableCell && tableCell.closest('.pop-template')) {
       if (isElementTextEmpty(tableCell)) {
@@ -696,7 +655,6 @@
       }
     }
 
-    // 5. Next sibling is protected
     const container = range.startContainer;
     const offset = range.startOffset;
     if (container.nodeType === Node.TEXT_NODE) {
@@ -806,7 +764,7 @@
         }, { priority: 'highest' });
       }
     } catch (err) {
-      // Ignore if CKEditor internal API differs
+
     }
   }
 
@@ -821,10 +779,8 @@
         window._alepesihabPopKeydownAttached = true;
       }
 
-      // Initial protect on context
       protectElements(context);
 
-      // Protect inside CKEditor 5 instances
       const editors = context.querySelectorAll ? context.querySelectorAll('.ck-editor__editable') : [];
       editors.forEach((ed) => {
         protectElements(ed);
@@ -834,14 +790,12 @@
         syncItHeader(ed);
       });
 
-      // Attach CKEditor 5 keystroke hooks
       if (window.Drupal && Drupal.CKEditor5Instances) {
         Drupal.CKEditor5Instances.forEach((editor) => {
           attachCKEditor(editor);
         });
       }
 
-      // Listen to changes in form fields (Title, Date, references, links)
       if (!window._alepesihabSection7ListenersAttached) {
         const formSelectors = 'input[name="title[0][value]"], input[name*="created"], input[name*="field_pop_link"], input[name*="field_its_relevantes"], input[name*="field_links_externos"]';
         document.addEventListener('change', (e) => {
@@ -855,7 +809,6 @@
           }
         }, true);
 
-        // Also sync on form submission
         document.addEventListener('submit', () => {
           triggerSync();
         }, true);
@@ -863,7 +816,6 @@
         window._alepesihabSection7ListenersAttached = true;
       }
 
-      // Observe dynamic insertions in CKEditor
       if (!window._alepesihabPopObserverAttached) {
         const observer = new MutationObserver((mutations) => {
           mutations.forEach((mutation) => {
@@ -907,7 +859,6 @@
         window._alepesihabPopObserverAttached = true;
       }
 
-      // Hook into Drupal CKEditor5 instances if available
       if (window.Drupal && Drupal.CKEditor5Instances) {
         Drupal.CKEditor5Instances.forEach((editor) => {
           try {
@@ -921,7 +872,7 @@
               syncItHeader(el);
             }
           } catch (err) {
-            // Ignore
+
           }
         });
       }

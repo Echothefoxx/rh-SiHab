@@ -9,6 +9,7 @@ use Drupal\Core\Config\TypedConfigManagerInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Form\ConfigFormBase;
 use Drupal\Core\Form\FormStateInterface;
+use Drupal\menu_autopilot\NavStatusReporter;
 use Drupal\menu_autopilot\NavSyncManager;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
@@ -22,8 +23,7 @@ final class MenuAutopilotSettingsForm extends ConfigFormBase {
     TypedConfigManagerInterface $typed_config_manager,
     protected EntityTypeManagerInterface $entityTypeManager,
     protected NavSyncManager $syncManager,
-    // Sort defaults share the parent-link option list.
-    protected MenuLinkAutopilotForm $linkForm,
+    protected NavStatusReporter $statusReporter,
   ) {
     parent::__construct($config_factory, $typed_config_manager);
   }
@@ -37,7 +37,7 @@ final class MenuAutopilotSettingsForm extends ConfigFormBase {
       $container->get('config.typed'),
       $container->get('entity_type.manager'),
       $container->get('menu_autopilot.sync_manager'),
-      MenuLinkAutopilotForm::create($container),
+      $container->get('menu_autopilot.status_reporter'),
     );
   }
 
@@ -72,7 +72,10 @@ final class MenuAutopilotSettingsForm extends ConfigFormBase {
       '#title' => $this->t('Managed menus'),
       '#description' => $this->t('The menus whose dynamic parents stay in sync when nodes change or when the rebuild command runs. The Menu Autopilot section is offered on any link that is not an automatic child. Saving that parent syncs its children even if its menu is not listed here.'),
       '#options' => $menus,
-      '#default_value' => $config->get('managed_menus') ?? [],
+      // Missing key is main (the install default). An explicit empty list
+      // is no menus. Both come from managedMenus(); ?? [] would paint the
+      // boxes empty and a save would write [] and stop managing main.
+      '#default_value' => $this->statusReporter->managedMenus(),
     ];
 
     $form['defaults'] = [
@@ -85,9 +88,10 @@ final class MenuAutopilotSettingsForm extends ConfigFormBase {
       '#type' => 'select',
       '#title' => $this->t('Default sort'),
       '#description' => $this->t('“Keep current order” leaves weights alone so editors can drag children on the menu overview. The other options rewrite weights on every sync.'),
-      // Same list the parent-link form offers; site defaults start here.
-      '#options' => $this->linkForm->sortOptions(),
-      '#default_value' => $config->get('default_sort') ?: 'title_asc',
+      '#options' => $this->statusReporter->sortOptions(),
+      '#default_value' => $this->statusReporter->sortKey([
+        'sort' => (string) ($config->get('default_sort') ?: 'title_asc'),
+      ]),
     ];
     $form['defaults']['default_limit'] = [
       '#type' => 'number',
@@ -107,7 +111,10 @@ final class MenuAutopilotSettingsForm extends ConfigFormBase {
     $managed = array_values(array_filter($form_state->getValue('managed_menus')));
     $this->config('menu_autopilot.settings')
       ->set('managed_menus', $managed)
-      ->set('default_sort', $form_state->getValue('default_sort'))
+      // Unknown submitted keys become title_asc.
+      ->set('default_sort', $this->statusReporter->sortKey([
+        'sort' => (string) $form_state->getValue('default_sort'),
+      ]))
       ->set('default_limit', (int) $form_state->getValue('default_limit'))
       ->save();
 

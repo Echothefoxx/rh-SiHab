@@ -58,9 +58,6 @@ function alepesihab_repo_views_pre_render(ViewExecutable $view): void {
   }
 }
 
-/**
- * Checks if the given account (or current user) is an administrator.
- */
 function _alepesihab_repo_is_admin(?AccountInterface $account = NULL): bool {
   if (!$account) {
     $account = \Drupal::currentUser();
@@ -68,9 +65,6 @@ function _alepesihab_repo_is_admin(?AccountInterface $account = NULL): bool {
   return (int) $account->id() === 1 || $account->hasPermission('bypass node access') || $account->hasRole('administrator');
 }
 
-/**
- * Checks if the account is allowed to publish or unpublish content.
- */
 function _alepesihab_repo_can_publish(?AccountInterface $account = NULL): bool {
   if (!$account) {
     $account = \Drupal::currentUser();
@@ -80,9 +74,6 @@ function _alepesihab_repo_can_publish(?AccountInterface $account = NULL): bool {
     || $account->hasPermission('administer nodes');
 }
 
-/**
- * Checks if the account may view unpublished content across authors.
- */
 function _alepesihab_repo_can_view_any_unpublished(?AccountInterface $account = NULL): bool {
   if (!$account) {
     $account = \Drupal::currentUser();
@@ -94,9 +85,6 @@ function _alepesihab_repo_can_view_any_unpublished(?AccountInterface $account = 
     || $account->hasRole('content_editor');
 }
 
-/**
- * Checks if the account may view all content regardless of PBT restrictions.
- */
 function _alepesihab_repo_can_view_all_content(?AccountInterface $account = NULL): bool {
   if (!$account) {
     $account = \Drupal::currentUser();
@@ -107,9 +95,6 @@ function _alepesihab_repo_can_view_all_content(?AccountInterface $account = NULL
     || $account->hasRole('escritor');
 }
 
-/**
- * Tracks whether node saves are occurring during internal reference syncing.
- */
 function _alepesihab_repo_internal_sync(?bool $enter = NULL): bool {
   static $depth = 0;
   if ($enter === TRUE) {
@@ -121,14 +106,6 @@ function _alepesihab_repo_internal_sync(?bool $enter = NULL): bool {
   return $depth > 0;
 }
 
-/**
- * Returns taxonomy terms from 'programas' that have accessible published nodes.
- *
- * For administrators, returns all terms in 'programas' regardless of PBT restrictions.
- * Respects node access permissions (including taxonomy "Superintendências") for regular users.
- *
- * @return \Drupal\taxonomy\TermInterface[]
- */
 function _alepesihab_repo_get_accessible_program_terms(): array {
   $term_storage = \Drupal::entityTypeManager()->getStorage('taxonomy_term');
 
@@ -251,9 +228,6 @@ function alepesihab_repo_preprocess_node(&$variables) {
   }
 }
 
-/**
- * Implements hook_node_create().
- */
 function alepesihab_repo_node_create(NodeInterface $node): void {
   if (!_alepesihab_repo_can_publish()) {
     $node->setUnpublished();
@@ -430,7 +404,6 @@ function _alepesihab_repo_sync_node_references(NodeInterface $node) {
         }
       }
 
-      // Synchronize field_pbt (Superintendências) between linked nodes.
       if ($node->hasField('field_pbt')) {
         $pbt_values = $node->get('field_pbt')->getValue();
         foreach ($target_nodes as $target_node) {
@@ -475,9 +448,6 @@ function _alepesihab_repo_sync_node_references(NodeInterface $node) {
   }
 }
 
-/**
- * Automatically syncs linked ITs and external links into Section 7 of field_conteudo.
- */
 function _alepesihab_repo_sync_section_7(NodeInterface $node): void {
   $bundle = $node->bundle();
   if (!in_array($bundle, ['dp', 'pop'], TRUE)) {
@@ -489,7 +459,6 @@ function _alepesihab_repo_sync_section_7(NodeInterface $node): void {
 
   $items = [];
 
-  // 1. Referenced IT nodes (from field_pop_link or field_its_relevantes)
   $it_field = $node->hasField('field_pop_link') ? 'field_pop_link' : ($node->hasField('field_its_relevantes') ? 'field_its_relevantes' : NULL);
   if ($it_field && !$node->get($it_field)->isEmpty()) {
     foreach ($node->get($it_field) as $item) {
@@ -503,7 +472,6 @@ function _alepesihab_repo_sync_section_7(NodeInterface $node): void {
     }
   }
 
-  // 2. External links (from field_links_externos)
   if ($node->hasField('field_links_externos') && !$node->get('field_links_externos')->isEmpty()) {
     foreach ($node->get('field_links_externos') as $item) {
       $uri = $item->uri;
@@ -523,7 +491,6 @@ function _alepesihab_repo_sync_section_7(NodeInterface $node): void {
 
   $html = $node->get('field_conteudo')->value;
 
-  // Build replacement content for Section 7
   if (!empty($items)) {
     $new_content = '<ul style="margin: 0.35rem 0 0.5rem 1.5rem; padding: 0;">' . "\n        " . implode("\n        ", $items) . "\n      </ul>";
   }
@@ -531,7 +498,6 @@ function _alepesihab_repo_sync_section_7(NodeInterface $node): void {
     $new_content = '<p></p>';
   }
 
-  // Match Section 7 box header and replace its box-content
   $pattern = '/(<div class="pop-box-header"[^>]*>(?:[^<]*Documentos de Refer[êe]ncia[^<]*)<\/div>\s*<div class="pop-box-content"[^>]*>)(.*?)(<\/div>)/su';
   if (preg_match($pattern, $html)) {
     $updated_html = preg_replace_callback($pattern, function ($m) use ($new_content) {
@@ -546,9 +512,6 @@ function _alepesihab_repo_sync_section_7(NodeInterface $node): void {
   }
 }
 
-/**
- * Automatically synchronizes header fields (TÍTULO, CÓDIGO, DATA DE EMISSÃO) into field_conteudo.
- */
 function _alepesihab_repo_sync_header_fields(NodeInterface $node): void {
   if (!$node->hasField('field_conteudo') || $node->get('field_conteudo')->isEmpty()) {
     return;
@@ -561,7 +524,6 @@ function _alepesihab_repo_sync_header_fields(NodeInterface $node): void {
 
   $bundle = $node->bundle();
 
-  // 1. TÍTULO
   $title = $node->getTitle();
   if ($title !== '') {
     $pattern_title = '/(<strong[^>]*>\s*T[ÍI]TULO:?\s*<\/strong>)(.*?)(<\/td>)/su';
@@ -572,7 +534,6 @@ function _alepesihab_repo_sync_header_fields(NodeInterface $node): void {
     }
   }
 
-  // 2. CÓDIGO
   $nid = $node->id();
   if (!$nid) {
     $max_id = (int) \Drupal::database()->query('SELECT MAX(nid) FROM {node}')->fetchField();
@@ -587,7 +548,6 @@ function _alepesihab_repo_sync_header_fields(NodeInterface $node): void {
     }, $html);
   }
 
-  // 3. DATA DE EMISSÃO
   $created = $node->getCreatedTime() ?: time();
   $date_str = date('d/m/Y', $created);
   $pattern_date = '/(<strong[^>]*>\s*DATA\s+DE\s+EMISS[ÃA]O:?\s*<\/strong>)(.*?)(<\/td>)/su';
@@ -604,9 +564,6 @@ function _alepesihab_repo_sync_header_fields(NodeInterface $node): void {
   ]);
 }
 
-/**
- * Removes the signature / approval box from the bottom of field_conteudo.
- */
 function _alepesihab_repo_remove_signature_fields(NodeInterface $node): void {
   if (!$node->hasField('field_conteudo') || $node->get('field_conteudo')->isEmpty()) {
     return;
@@ -624,9 +581,6 @@ function _alepesihab_repo_remove_signature_fields(NodeInterface $node): void {
   }
 }
 
-/**
- * Automatically syncs the linked DP/POP into the IT header's "CÓD. POP REL.:".
- */
 function _alepesihab_repo_sync_it_header(NodeInterface $node): void {
   if ($node->bundle() !== 'it') {
     return;
@@ -664,9 +618,6 @@ function _alepesihab_repo_sync_it_header(NodeInterface $node): void {
   }
 }
 
-/**
- * Automatically syncs external links into Section 5 (Anexos/Apêndices) of IT field_conteudo.
- */
 function _alepesihab_repo_sync_it_section_5(NodeInterface $node): void {
   if ($node->bundle() !== 'it') {
     return;
@@ -779,9 +730,6 @@ function alepesihab_repo_views_query_alter(ViewExecutable $view, QueryPluginBase
   $query->addWhere(1, $or);
 }
 
-/**
- * Implements hook_theme().
- */
 function alepesihab_repo_theme($existing, $type, $theme, $path): array {
   return [
     'alepesihab_back_button' => [
@@ -795,9 +743,6 @@ function alepesihab_repo_theme($existing, $type, $theme, $path): array {
   ];
 }
 
-/**
- * Implements hook_preprocess_page_title().
- */
 function alepesihab_repo_preprocess_page_title(array &$variables): void {
   $route_match = \Drupal::routeMatch();
   if ($route_match->getRouteName() !== 'entity.node.canonical') {
@@ -829,9 +774,6 @@ function alepesihab_repo_preprocess_page_title(array &$variables): void {
   $metadata->applyTo($variables['title_prefix']['alepesihab_back_button']);
 }
 
-/**
- * Determines the fallback back URL for IT and POP nodes.
- */
 function _alepesihab_repo_get_back_url(NodeInterface $node): string {
   $bundle = $node->bundle();
   $alias_cleaner = \Drupal::service('pathauto.alias_cleaner');
@@ -885,9 +827,6 @@ function _alepesihab_repo_get_back_url(NodeInterface $node): string {
   return '/repo';
 }
 
-/**
- * Implements hook_form_BASE_FORM_ID_alter() for node_form.
- */
 function alepesihab_repo_form_node_form_alter(array &$form, FormStateInterface $form_state, string $form_id): void {
   $form_object = $form_state->getFormObject();
   if (method_exists($form_object, 'getEntity')) {
@@ -905,33 +844,14 @@ function alepesihab_repo_form_node_form_alter(array &$form, FormStateInterface $
   }
 }
 
-/**
- * Implements hook_form_FORM_ID_alter() for user_form.
- */
 function alepesihab_repo_form_user_form_alter(array &$form, FormStateInterface $form_state, string $form_id): void {
   $form['actions']['submit']['#submit'][] = '_alepesihab_repo_user_form_submit_invalidate_cache';
 }
 
-/**
- * Invalidate access cache tags when user permissions are updated.
- */
 function _alepesihab_repo_user_form_submit_invalidate_cache(array &$form, FormStateInterface $form_state): void {
   Cache::invalidateTags(['permissions_by_term:access_result_cache', 'node_list:dp', 'node_list:it']);
 }
 
-/**
- * Returns accessible taxonomy terms from 'superintendencias' for a user dynamically.
- *
- * - Admin users have access to all terms (existing and future).
- * - Regular users have access to their directly assigned terms AND all descendant terms
- *   (higher taxonomy can dynamically access all subordinate departments/future terms).
- *
- * @param int $uid
- *   The user ID.
- *
- * @return int[]
- *   Array of accessible term IDs.
- */
 function _alepesihab_repo_get_user_accessible_superintendencias_tids(int $uid): array {
   static $cache = [];
   if (isset($cache[$uid])) {
@@ -985,10 +905,6 @@ function _alepesihab_repo_get_user_accessible_superintendencias_tids(int $uid): 
   $direct_tids = array_unique(array_map('intval', $direct_tids));
   $accessible_tids = $direct_tids;
 
-  // Dynamic hierarchy:
-  // For each directly assigned term, dynamically expand all descendants.
-  // Any future taxonomy created under an assigned term is automatically accessible
-  // to this higher taxonomy user without manual updates.
   foreach ($direct_tids as $tid) {
     $children = $term_storage->loadTree('superintendencias', $tid);
     foreach ($children as $child) {
@@ -1000,9 +916,6 @@ function _alepesihab_repo_get_user_accessible_superintendencias_tids(int $uid): 
   return $cache[$uid];
 }
 
-/**
- * Checks whether a given taxonomy term is accessible to the account.
- */
 function _alepesihab_repo_is_term_accessible(int $tid, ?AccountInterface $account = NULL): bool {
   if (!$account) {
     $account = \Drupal::currentUser();
@@ -1018,9 +931,6 @@ function _alepesihab_repo_is_term_accessible(int $tid, ?AccountInterface $accoun
   return in_array($tid, $accessible_tids, TRUE);
 }
 
-/**
- * Checks whether a node with field_pbt is accessible to the account.
- */
 function _alepesihab_repo_is_node_pbt_accessible(NodeInterface $node, ?AccountInterface $account = NULL): bool {
   if (!$account) {
     $account = \Drupal::currentUser();
@@ -1047,11 +957,6 @@ function _alepesihab_repo_is_node_pbt_accessible(NodeInterface $node, ?AccountIn
   return FALSE;
 }
 
-/**
- * Implements hook_node_access_records_alter().
- *
- * Ensures that nodes tagged with field_pbt are NEVER left public.
- */
 function alepesihab_repo_node_access_records_alter(array &$grants, NodeInterface $node): void {
   if (!$node->isPublished()) {
     foreach ($grants as &$grant) {
@@ -1116,12 +1021,6 @@ function alepesihab_repo_node_access_records_alter(array &$grants, NodeInterface
   }
 }
 
-/**
- * Implements hook_node_grants_alter().
- *
- * Ensures user grants dynamically include all nodes accessible through taxonomy hierarchy.
- * Administrators are granted access to all nodes managed by permissions_by_term.
- */
 function alepesihab_repo_node_grants_alter(array &$grants, AccountInterface $account, string $op): void {
   if ($op !== 'view') {
     return;
@@ -1195,9 +1094,6 @@ function alepesihab_repo_node_grants_alter(array &$grants, AccountInterface $acc
   }
 }
 
-/**
- * Implements hook_node_access().
- */
 function alepesihab_repo_node_access(NodeInterface $node, string $op, AccountInterface $account): AccessResultInterface {
   if ($op === 'update') {
     if (
@@ -1248,11 +1144,6 @@ function alepesihab_repo_node_access(NodeInterface $node, string $op, AccountInt
   return AccessResult::forbidden()->addCacheContexts(['user'])->cachePerPermissions();
 }
 
-/**
- * Implements hook_ENTITY_TYPE_access() for taxonomy_term.
- *
- * Future taxonomy in 'superintendencias' is viewable by admin and higher taxonomy.
- */
 function alepesihab_repo_taxonomy_term_access(TermInterface $term, string $op, AccountInterface $account): AccessResultInterface {
   if ($op !== 'view') {
     return AccessResult::neutral();
@@ -1277,12 +1168,6 @@ function alepesihab_repo_taxonomy_term_access(TermInterface $term, string $op, A
   return AccessResult::forbidden()->addCacheContexts(['user'])->cachePerPermissions();
 }
 
-/**
- * Implements hook_options_list_alter().
- *
- * Ensures admin users always have all taxonomy options regardless of PBT.
- * Non-admins see their assigned terms and all subordinate terms.
- */
 function alepesihab_repo_options_list_alter(array &$options, array $context): void {
   $field_def = $context['fieldDefinition'] ?? NULL;
   if ($field_def && $field_def->getFieldStorageDefinition()->getSetting('target_type') === 'taxonomy_term') {
@@ -1311,10 +1196,4 @@ function alepesihab_repo_options_list_alter(array &$options, array $context): vo
     }
   }
 }
-
-
-
-
-
-
 
